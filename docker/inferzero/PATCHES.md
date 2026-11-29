@@ -9,7 +9,7 @@ Last checked: 2026-11-28, against upstream release `2026.11.27.04` (commit `e796
 ## The patches
 
 All three live on one branch: [`catduckgnaf/inferzero@b50-speedups`](https://github.com/catduckgnaf/inferzero/tree/b50-speedups),
-one commit each, on top of upstream `main`. The upstream pull request is linked from that branch.
+one commit each, on top of upstream `main`. Upstream pull request: [rizagp/inferzero#107](https://github.com/rizagp/inferzero/pull/107).
 
 | Patch | Files | Switch | Marker to look for | Measured on 3 x Arc Pro B50, 35B-A3B Q4_K_M |
 | :--- | :--- | :--- | :--- | :--- |
