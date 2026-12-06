@@ -4,7 +4,9 @@ The `inferzero` container on Uranium runs the upstream release in this image wit
 it. This file says what the patches are, how to tell whether a new upstream release already has them, and what to do
 either way.
 
-Last checked: 2026-11-28, against upstream release `2026.11.27.04` (commit `e7961e8`).
+Last checked: 2026-12-06. Release `2026.12.07.02` and `main` have all three patches (both files of the
+attention patch included), so the next image update can follow "All three present" below. `2026.11.27.04`,
+which the current patched binary was built from, has none of them.
 
 ## The patches
 
@@ -15,7 +17,7 @@ one commit each, on top of upstream `main`. Upstream pull request: [rizagp/infer
 | :--- | :--- | :--- | :--- | :--- |
 | Tool-call constraint memo | `tools/tool_constraint.h`, `tools/server_chat.h` | on by default; `ARC_TOOL_PREFIX=0` turns it off | `class Step` in `tools/tool_constraint.h` | schema-heavy tool call 23 to 65 tok/s, same tokens |
 | GPU order | `zero/clrt.h` | `ARC_GPU_ORDER=1,2,0` | `ARC_GPU_ORDER` in `zero/clrt.h` | lets the two x8 cards be GPU 0 and 1, the x4 card last |
-| Attention on the first GPUs | `zero/mgpu/engine_tp_shard.h`, `zero/engine.h` | `ARC_TP_ATT_KVSPLIT=1` | `ARC_TP_ATT_KVSPLIT` in `zero/mgpu/engine_tp_shard.h` | 123K-deep generation 44 to 56 tok/s, prompt 1,064 to 1,262 tok/s |
+| Attention on the first GPUs | `zero/mgpu/engine_tp_shard.h`, `zero/engine.h` | `ARC_TP_ATT_KVSPLIT=1` | `ARC_TP_ATT_KVSPLIT` in `zero/mgpu/engine_tp_shard.h` and `tp_attn_idle` in `zero/engine.h` (both must be present) | 123K-deep generation 44 to 56 tok/s, prompt 1,064 to 1,262 tok/s |
 
 `ARC_TP_P2P=0` (sums through host memory, 65 to 72 tok/s here) is an upstream switch, not a patch.
 

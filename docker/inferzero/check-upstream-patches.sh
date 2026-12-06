@@ -6,16 +6,29 @@ set -euo pipefail
 ref="${1:?usage: check-upstream-patches.sh <release tag or git ref>}"
 base="https://raw.githubusercontent.com/rizagp/inferzero/${ref}"
 missing=0
-check() {  # name, file, marker
-  local body
-  if ! body="$(curl -fsSL "${base}/$2")"; then
-    echo "cannot read $2 at ${ref} (wrong tag, or the file moved: check by hand)"; missing=1; return
+check() {  # name, then file marker pairs: upstream has the patch only when every file has its marker
+  local name="$1" body gaps=()
+  shift
+  while [ "$#" -ge 2 ]; do
+    if ! body="$(curl -fsSL "${base}/$1")"; then
+      gaps+=("cannot read $1 (wrong tag, or the file moved: check by hand)")
+    elif ! grep -q -- "$2" <<<"$body"; then
+      gaps+=("$2 not in $1")
+    fi
+    shift 2
+  done
+  if [ "${#gaps[@]}" -eq 0 ]; then
+    echo "upstream has it : ${name}"
+  else
+    local IFS=';'
+    echo "missing         : ${name}   (${gaps[*]})"
+    missing=1
   fi
-  if grep -q -- "$3" <<<"$body"; then echo "upstream has it : $1"; else echo "missing         : $1   ($3 not in $2)"; missing=1; fi
 }
 check "tool-call constraint memo"   tools/tool_constraint.h        "class Step"
 check "GPU order (ARC_GPU_ORDER)"   zero/clrt.h                    "ARC_GPU_ORDER"
-check "attention on the first GPUs" zero/mgpu/engine_tp_shard.h    "ARC_TP_ATT_KVSPLIT"
+check "attention on the first GPUs" zero/mgpu/engine_tp_shard.h    "ARC_TP_ATT_KVSPLIT" \
+                                    zero/engine.h                  "tp_attn_idle"
 if [ "$missing" -eq 0 ]; then
   echo "All three are upstream at ${ref}: drop the patched serverz path (PATCHES.md, 'All three present')."
 else
