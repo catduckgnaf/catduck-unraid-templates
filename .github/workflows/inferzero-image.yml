@@ -7,6 +7,11 @@ on:
         description: Exact upstream release tag (blank selects latest stable)
         required: false
         type: string
+      publish_latest:
+        description: Also update the latest tag, even if the upstream release is not marked latest
+        required: false
+        default: false
+        type: boolean
   push:
     tags:
       - 'inferzero-*'
@@ -36,6 +41,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           EVENT_NAME: ${{ github.event_name }}
           INPUT_RELEASE: ${{ inputs.release }}
+          INPUT_PUBLISH_LATEST: ${{ inputs.publish_latest }}
           REF_NAME: ${{ github.ref_name }}
         run: |
           set -eu
@@ -49,6 +55,11 @@ jobs:
           python3 .github/scripts/select_inferzero_release.py "$requested" < "$release_list" > release-selection.txt
           cat release-selection.txt
           while IFS='=' read -r key value; do echo "$key=$value" >> "$GITHUB_OUTPUT"; done < release-selection.txt
+          publish_latest=false
+          if [ "$(sed -n 's/^latest=//p' release-selection.txt)" = true ] || { [ "$EVENT_NAME" = workflow_dispatch ] && [ "$INPUT_PUBLISH_LATEST" = true ]; }; then
+            publish_latest=true
+          fi
+          echo "publish_latest=$publish_latest" >> "$GITHUB_OUTPUT"
       - uses: docker/login-action@v3
         with:
           registry: ghcr.io
@@ -60,7 +71,7 @@ jobs:
         env:
           EVENT_NAME: ${{ github.event_name }}
           RELEASE: ${{ steps.release.outputs.release }}
-          LATEST: ${{ steps.release.outputs.latest }}
+          LATEST: ${{ steps.release.outputs.publish_latest }}
         run: |
           set -eu
           digest_of() { docker buildx imagetools inspect "$1" --format '{{json .Manifest.Digest}}' 2>/dev/null | tr -d '"' || true; }
@@ -100,7 +111,7 @@ jobs:
           images: ${{ env.IMAGE }}
           tags: |
             type=raw,value=${{ steps.release.outputs.release }}
-            type=raw,value=latest,enable=${{ steps.release.outputs.latest }}
+            type=raw,value=latest,enable=${{ steps.release.outputs.publish_latest }}
       - name: Build for the smoke test
         if: steps.registry.outputs.build == 'true'
         uses: docker/build-push-action@v6
