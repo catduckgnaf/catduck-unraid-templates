@@ -12,6 +12,7 @@ A small, maintained collection of Community Applications templates for useful se
 
 - [Discord Repost History Bot](templates/discord-repost-history-bot.xml) — a Discord bot that saves message history so messages can be found and reposted later.
 - [Global Law US MCP](templates/global-law-us-mcp.xml) — self-hosted MCP server for U.S. and Puerto Rico law, built on Lexifina's open global-law corpus; serves only the jurisdictions you choose and updates itself. See the [project README](https://github.com/catduckgnaf/global-law-us-mcp).
+- [GPU Model Services](templates/gpu-model-services.xml) — one NVIDIA GPU serving embeddings, image understanding, on-demand image generation and optional reranking behind OpenAI-style APIs; models download from Hugging Face by Docker variable. See [GPU Model Services setup](#gpu-model-services).
 - [Inferzero](templates/inferzero.xml) — local inference server for Intel Arc GPUs. Standard GPU inference uses a compatible Intel driver in the host kernel; the experimental custom kernel is optional and adds PCI peer-to-peer (P2P) support. See [Inferzero setup and kernel safety](#inferzero).
 - [Mealie](templates/mealie.xml) — self-hosted recipe manager and meal planner.
 - [Pastey](templates/pastey.xml) — self-hosted paste service. This catduck build is based on upstream Cesura/pastey, which has had no release since 2022; the former community image `arcscloud/pastey` was removed from Docker Hub. It drops TensorFlow for a much smaller image, adds a default paste expiry and expiry picker, supports IPv6 whitelist ranges, and defaults to dark mode.
@@ -31,6 +32,38 @@ PS5Upload is an upstream project. This repository provides an independent Commun
 - Persistent settings and identity data are stored in the appdata folder. Keep that folder and its contents; the container runs as UID 99 and GID 100 and needs write access there.
 - Package folder mappings are optional and read-only in the container. Add only folders you intend the app to browse, then list their container paths in **Package browser roots** if needed.
 - Leave **PS5 address** blank unless you choose to configure it. Review the upstream [project documentation](https://github.com/phantomptr/ps5upload) for current app behavior and compatibility. This template does not provide console setup or compatibility guidance.
+
+## GPU Model Services
+
+One NVIDIA GPU serving the small models an AI agent or memory server (for example OpenViking or Hermes Agent) needs, each behind an OpenAI-style API. The image is built from [`docker/gpu-model-services/`](docker/gpu-model-services/) by the **Publish GPU Model Services image** workflow on llama.cpp's `server-cuda` image, with stable-diffusion.cpp's `sd-server` compiled in for image generation.
+
+| Port | Service | Default model | Notes |
+|---|---|---|---|
+| 7998 | `/v1/embeddings` | Qwen3-Embedding-4B Q8_0 | `input_type: "query"` adds Qwen3's query instruction; vectors cut to 1024 dimensions |
+| 7999 | `/v1/chat/completions` with images | Qwen3-VL-8B-Instruct Q4_K_M | model name `vision` (set **Vision model name**) |
+| 7995 | `/v1/images/generations` | Z-Image-Turbo Q4_0 | loaded on the first request, unloaded after 5 idle minutes; about 17 s per 1024×1024 image on an NVIDIA L2 |
+| 7996 | `/rerank` | off | e.g. `gpustack/bge-reranker-v2-m3-GGUF:Q8_0`; inputs cut to 512 tokens |
+| 7997 | VLM router | off | set **Text upstream**: images go to vision, text to that server |
+
+### Models
+
+Every model is a Docker variable, so nothing has to be downloaded by hand:
+
+- **Hugging Face, llama.cpp models** (`EMBED_MODEL`, `VISION_MODEL`, `RERANK_MODEL`): `owner/repo:QUANT`, for example `Qwen/Qwen3-Embedding-4B-GGUF:Q8_0`. llama.cpp downloads the file, and a vision model's mmproj, into `Models/hf-cache` on the first start.
+- **Hugging Face, single files** (image model parts): `owner/repo/path/in/repo`, downloaded into `Models/hf-files`.
+- **Local files**: a path relative to the **Models** folder (or absolute). A local vision `.gguf` also needs **Vision mmproj**.
+- `off` disables a service.
+
+The defaults download about 16 GB on the first start and use about 15 GB of VRAM idle, about 22 GB while an image is generating, so they suit a 24 GB card. On a smaller card turn services off or choose smaller quantizations. Changing the embedding model changes every vector, so anything already indexed with the old one has to be re-embedded. All default repositories are ungated; `HF_TOKEN` is only for gated or private ones.
+
+Advanced variables not shown in the template: `IMAGE_DIFFUSION`, `IMAGE_VAE` and `IMAGE_TEXT_ENCODER` (the Z-Image parts, same file syntax; defaults `leejet/Z-Image-Turbo-GGUF/z_image_turbo-Q4_0.gguf`, `Comfy-Org/Z-Image-Turbo/split_files/vae/ae.safetensors`, `unsloth/Qwen3-4B-GGUF/Qwen3-4B-Q4_K_M.gguf`), `IMAGE_STEPS` (8), `IMAGE_EXTRA_ARGS` (extra `sd-server` flags), `EMBED_MODEL_ID` (name reported by `/v1/models`), `RERANK_SLOTS` (2).
+
+### Requirements and security
+
+- Install the **Nvidia Driver** plugin. The template adds `--runtime=nvidia`; set **NVIDIA GPU** to a UUID from `nvidia-smi -L` to use one card.
+- On a multi-socket server, pin the container to CPUs on the GPU's NUMA node (Unraid's CPU pinning, or `--cpuset-cpus`). Z-Image's text encoder runs on the CPU by default.
+- No API has authentication. Keep the ports on a trusted LAN; do not forward them to the internet.
+- If any service exits, the container exits and Docker restarts it.
 
 ## Inferzero
 
