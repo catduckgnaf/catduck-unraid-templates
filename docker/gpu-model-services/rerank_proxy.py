@@ -74,9 +74,11 @@ class Handler(BaseHTTPRequestHandler):
             return self.reply(404, {"error": "not found"})
         try:
             req = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-            query = req.get("query", "")
+            # Query plus document must fit MAX_TOKENS: the query gets at most three quarters of it
+            # (as OpenViking splits it), each document what is left after the query and special tokens.
+            query = fit(req.get("query", ""), MAX_TOKENS * 3 // 4)
             q_tokens = len(call("/tokenize", {"content": query})["tokens"])
-            budget = max(64, MAX_TOKENS - q_tokens - 16)
+            budget = MAX_TOKENS - q_tokens - 16
             body = {"query": query, "documents": [fit(d, budget) for d in req.get("documents", [])]}
             if req.get("top_n") is not None:
                 body["top_n"] = req["top_n"]
