@@ -10,6 +10,7 @@ A small, maintained collection of Community Applications templates for useful se
 
 ## Template catalog
 
+- [2048 PWA](templates/2048-pwa.xml) — a simple 2048 puzzle that installs on an iPad from Safari and plays offline, with no ads or tracking. Needs an HTTPS reverse proxy for iPad installs. See the [project README](https://github.com/catduckgnaf/2048-pwa).
 - [Discord Repost History Bot](templates/discord-repost-history-bot.xml) — a Discord bot that saves message history so messages can be found and reposted later.
 - [Global Law US MCP](templates/global-law-us-mcp.xml) — self-hosted MCP server for U.S. and Puerto Rico law, built on Lexifina's open global-law corpus; serves only the jurisdictions you choose and updates itself. See the [project README](https://github.com/catduckgnaf/global-law-us-mcp).
 - [Inferzero](templates/inferzero.xml) — local inference server for Intel Arc GPUs. Standard GPU inference uses a compatible Intel driver in the host kernel; the experimental custom kernel is optional and adds PCI peer-to-peer (P2P) support. See [Inferzero setup and kernel safety](#inferzero).
