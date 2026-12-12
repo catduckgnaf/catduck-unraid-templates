@@ -2,6 +2,7 @@
 <Container version="2">
   <Name>global-law-us-mcp</Name>
   <Repository>ghcr.io/catduckgnaf/global-law-us-mcp:latest</Repository>
+  <!-- single-image: one published image (latest), so there is no image to pick -->
   <Registry>https://github.com/catduckgnaf/global-law-us-mcp/pkgs/container/global-law-us-mcp</Registry>
   <Network>bridge</Network>
   <Privileged>false</Privileged>

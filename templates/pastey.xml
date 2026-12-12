@@ -2,6 +2,7 @@
 <Container version="2">
   <Name>Pastey</Name>
 <Repository>ghcr.io/catduckgnaf/pastey:latest</Repository>
+  <!-- single-image: one published image (latest), so there is no image to pick -->
 <Registry>https://github.com/catduckgnaf/pastey/pkgs/container/pastey</Registry>
 <Network>bridge</Network>
 <MyIP />

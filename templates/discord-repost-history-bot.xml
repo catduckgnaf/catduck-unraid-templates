@@ -2,6 +2,7 @@
 <Container version="2">
   <Name>discord-repost-history-bot</Name>
   <Repository>ghcr.io/catduckgnaf/discord-repost-history-bot:latest</Repository>
+  <!-- single-image: one published image (latest), so there is no image to pick -->
   <Registry>https://github.com/catduckgnaf/discord-repost-history-bot/pkgs/container/discord-repost-history-bot</Registry>
   <Branch>
     <Tag>latest</Tag>
