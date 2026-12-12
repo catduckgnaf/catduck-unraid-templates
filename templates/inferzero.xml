@@ -2,6 +2,7 @@
 <Container version="2">
   <Name>inferzero</Name>
   <Repository>ghcr.io/catduckgnaf/inferzero:latest</Repository>
+  <!-- single-image: one published image (latest), so there is no image to pick -->
   <Registry>https://github.com/catduckgnaf/catduck-unraid-templates/pkgs/container/inferzero</Registry>
   <Network>bridge</Network>
   <Privileged>false</Privileged>

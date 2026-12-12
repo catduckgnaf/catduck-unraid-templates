@@ -2,6 +2,7 @@
 <Container version="2">
   <Name>2048-pwa</Name>
   <Repository>ghcr.io/catduckgnaf/2048-pwa:latest</Repository>
+  <!-- single-image: one published image (latest), so there is no image to pick -->
   <Registry>https://github.com/catduckgnaf/2048-pwa/pkgs/container/2048-pwa</Registry>
   <Network>bridge</Network>
   <MyIP/>

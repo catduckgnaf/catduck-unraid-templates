@@ -2,6 +2,7 @@
 <Container version="2">
   <Name>ps5upload</Name>
   <Repository>ghcr.io/phantomptr/ps5upload-engine-webui:latest</Repository>
+  <!-- single-image: one published image (latest), so there is no image to pick -->
   <Registry>https://github.com/phantomptr/ps5upload/pkgs/container/ps5upload-engine-webui</Registry>
   <Network>host</Network>
   <Privileged>false</Privileged>

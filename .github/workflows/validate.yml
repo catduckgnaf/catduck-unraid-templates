@@ -10,6 +10,8 @@ on:
       - '.github/scripts/select_inferzero_release.py'
       - '.github/scripts/check_upstream_template.py'
       - '.github/scripts/test_check_upstream_template.py'
+      - '.github/scripts/check.py'
+      - '.github/scripts/test_check.py'
       - '.github/workflows/upstream-template-watch.yml'
       - '.github/scripts/test_select_inferzero_release.py'
   pull_request:
@@ -34,3 +36,5 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_select_inferzero_release.py'
       - name: Test upstream template comparison
         run: python3 -m unittest discover -s .github/scripts -p 'test_check_upstream_template.py'
+      - name: Test template checks
+        run: python3 -m unittest discover -s .github/scripts -p 'test_check.py'
