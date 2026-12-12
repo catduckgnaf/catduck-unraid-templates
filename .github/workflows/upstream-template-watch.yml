@@ -1,0 +1,25 @@
+name: Upstream template watch
+
+# Daily check that our copy of a template still matches the maintainer's own
+# template upstream (currently McCloudS/subgen subgen.xml). Notification only:
+# it opens one `upstream-template` issue with the diff when they differ and
+# closes it again once they match. It never edits a template.
+# TemplateURL and Icon are expected to differ and are ignored.
+on:
+  schedule:
+    - cron: "41 13 * * *"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  watch:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare with upstream and report
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check_upstream_template.py --report
