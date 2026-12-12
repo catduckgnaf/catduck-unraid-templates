@@ -18,6 +18,7 @@ A small, maintained collection of Community Applications templates for useful se
 - [Pastey](templates/pastey.xml) — self-hosted paste service. This catduck build is based on upstream Cesura/pastey, which has had no release since 2022; the former community image `arcscloud/pastey` was removed from Docker Hub. It drops TensorFlow for a much smaller image, adds a default paste expiry and expiry picker, supports IPv6 whitelist ranges, and defaults to dark mode.
 - [PS5Upload](templates/ps5upload.xml) — community template for the upstream PS5Upload web UI and engine; see [PS5Upload setup and security notes](#ps5upload). This repository template is not an upstream endorsement or an Unraid catalog approval.
 - [Print Handy](templates/print-handy.xml) — local-first chat-to-print assistant for supported 3D printers; see the [Print Handy setup guide](https://catduckgnaf.github.io/print-handy-docs/).
+- [Subgen](templates/subgen.xml) — Whisper (whisper.cpp) subtitle generator for Plex, Emby, Jellyfin and Bazarr. Upstream project by McCloudS (MIT); this is a catduck copy of its template with a hosted icon. See the [project README](https://github.com/McCloudS/subgen).
 - [TeddyCloud](templates/teddycloud.xml) — alternative self-hosted server for Tonieboxes; see the [TeddyCloud guide](https://toniebox-reverse-engineering.github.io/docs/tools/teddycloud/).
 - [ToDuck](templates/toduck.xml) — local-first task manager with web and Android clients.
 
