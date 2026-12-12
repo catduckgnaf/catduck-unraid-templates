@@ -2,6 +2,7 @@
 <Container version="2">
   <Name>toduck</Name>
   <Repository>ghcr.io/catduckgnaf/toduck:latest</Repository>
+  <!-- single-image: one published image (latest), so there is no image to pick -->
   <Registry>https://github.com/catduckgnaf/Toduck/pkgs/container/toduck</Registry>
   <Network>bridge</Network>
   <MyIP/>

@@ -9,6 +9,33 @@ import sys
 import xml.etree.ElementTree as ET
 
 
+SINGLE_IMAGE_MARK = "single-image:"
+
+
+def check_image_picker(filename, root):
+    """A template needs an image picker, or an explicit single-image acknowledgement.
+
+    Two or more <Branch> entries make Apps ask which image to install. A template
+    with only one image says so with an XML comment containing `single-image:`,
+    so a missing picker is a decision, never an oversight.
+    """
+    branches = root.findall("Branch")
+    with open(filename, encoding="utf-8") as handle:
+        acknowledged = SINGLE_IMAGE_MARK in handle.read()
+    errors = []
+    if len(branches) >= 2:
+        if acknowledged:
+            errors.append("Has an image picker; remove the single-image comment")
+        for branch in branches:
+            if not (branch.findtext("TagDescription") or "").strip():
+                errors.append(f"Branch {(branch.findtext('Tag') or '').strip()} needs a TagDescription")
+    elif not acknowledged:
+        errors.append(
+            "Add an image picker (two or more <Branch> entries with a TagDescription each), "
+            "or, if only one image exists, add <!-- single-image: why there is only one -->")
+    return errors
+
+
 def check_xml(filename):
     root = ET.parse(filename).getroot()
     errors = []
@@ -34,6 +61,7 @@ def check_xml(filename):
         branch_tag = (branch.findtext("Tag") or "").strip()
         if re.fullmatch(r"v?\d+(\.\d+)*([-.+].*)?", branch_tag):
             errors.append(f"Branch tag must not pin a version: {branch_tag}")
+    errors.extend(check_image_picker(filename, root))
     for config in root.findall("Config"):
         if config.get("Name") == "SMTP_PASSWORD":
             if config.get("Mask") != "true" or (config.text or "").strip():
