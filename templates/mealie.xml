@@ -1,15 +1,15 @@
 <?xml version="1.0"?>
 <Container version="2">
-  <Name>mealiev1</Name>
+  <Name>Mealie</Name>
   <Repository>ghcr.io/catduckgnaf/mealie-mcp:latest</Repository>
   <Registry>https://github.com/catduckgnaf/catduck-unraid-templates/pkgs/container/mealie-mcp</Registry>
   <Branch>
     <Tag>latest</Tag>
-    <TagDescription>Stable. Official Mealie stable image plus the opt-in MCP add-on, rebuilt daily from the matching official Mealie tag, so a new Mealie release can reach you up to about a day after upstream. Recommended.</TagDescription>
+    <TagDescription>Stable. The newest official Mealie release. Recommended.</TagDescription>
   </Branch>
   <Branch>
     <Tag>nightly</Tag>
-    <TagDescription>Development. Official Mealie nightly (mealie-next) image plus the opt-in MCP add-on, rebuilt daily from the matching official Mealie tag. Gets fixes and features early and may contain bugs.</TagDescription>
+    <TagDescription>Development. Official Mealie nightly build (mealie-next). Gets fixes early and may contain bugs.</TagDescription>
   </Branch>
   <Network>bridge</Network>
   <Privileged>false</Privileged>
@@ -17,7 +17,7 @@
   <Project>https://mealie.io/</Project>
   <Overview>Mealie is a self-hosted recipe manager and meal planner with a REST API backend and a reactive frontend application.
 
-This template keeps the container name and appdata directory as mealiev1, and maps host port 3000 to Mealie's container port 9000 by default, preserving existing install settings. Mealie listens on container port 9000.
+The container is named Mealie. The default app data directory stays /mnt/user/appdata/mealiev1 so existing installs keep their data, and host port 3000 maps to Mealie's container port 9000 by default. Mealie listens on container port 9000.
 
 OPT-IN MCP ADD-ON: this image is the official Mealie image with an optional MCP server added (rldiao/mealie-mcp-server, MIT, not affiliated), so an AI assistant or agent that supports MCP can search, read and edit your recipes, meal plans and shopping lists. With MCP enable left at false, which is the default, this is plain Mealie and nothing listens on the MCP port.
 
