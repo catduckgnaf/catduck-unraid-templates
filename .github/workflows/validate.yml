@@ -6,6 +6,11 @@ on:
       - 'templates/*.xml'
       - '.github/workflows/validate.yml'
       - '.github/workflows/inferzero-image.yml'
+      - '.github/workflows/mealie-mcp-image.yml'
+      - '.github/scripts/mealie_mcp_needs_build.py'
+      - '.github/scripts/test_mealie_mcp_needs_build.py'
+      - '.github/scripts/smoke_mealie_mcp.py'
+      - 'docker/mealie-mcp/**'
       - '.github/scripts/check.py'
       - '.github/scripts/select_inferzero_release.py'
       - '.github/scripts/check_upstream_template.py'
@@ -38,3 +43,10 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_check_upstream_template.py'
       - name: Test template checks
         run: python3 -m unittest discover -s .github/scripts -p 'test_check.py'
+      - name: Test Mealie MCP image rebuild decision
+        run: python3 -m unittest discover -s .github/scripts -p 'test_mealie_mcp_needs_build.py'
+      - name: Lint the Mealie MCP entrypoint and smoke test
+        run: |
+          bash -n docker/mealie-mcp/entrypoint.sh
+          shellcheck docker/mealie-mcp/entrypoint.sh
+          python3 -m py_compile .github/scripts/smoke_mealie_mcp.py
