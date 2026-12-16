@@ -69,10 +69,10 @@ jobs:
           owner="${GITHUB_REPOSITORY_OWNER,,}"
           image="ghcr.io/${owner}/mealie-mcp"
           base_digest="$(docker buildx imagetools inspect "$BASE_IMAGE:$TAG" --format '{{json .Manifest.Digest}}' | tr -d '"')"
-          case "$base_digest" in sha256:????????????????????????????????????????????????????????????????) ;; *) echo "bad base digest: $base_digest" >&2; exit 1 ;; esac
+          printf '%s' "$base_digest" | grep -Eq '^sha256:[0-9a-f]{64}$' || { echo "bad base digest: $base_digest" >&2; exit 1; }
           ref="${INPUT_MCP_REF:-main}"
           mcp_ref="$(gh api "repos/rldiao/mealie-mcp-server/commits/$ref" --jq .sha)"
-          case "$mcp_ref" in [0-9a-f]????????????????????????????????????????) ;; *) echo "bad MCP commit: $mcp_ref" >&2; exit 1 ;; esac
+          printf '%s' "$mcp_ref" | grep -Eq '^[0-9a-f]{40}$' || { echo "bad MCP commit: $mcp_ref" >&2; exit 1; }
           publish=false
           if [ "$GITHUB_EVENT_NAME" != pull_request ] && { [ "$GITHUB_REF" = refs/heads/main ] || [ "$INPUT_PUBLISH" = true ]; }; then
             publish=true
