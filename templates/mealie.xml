@@ -1,15 +1,15 @@
 <?xml version="1.0"?>
 <Container version="2">
   <Name>mealiev1</Name>
-  <Repository>ghcr.io/mealie-recipes/mealie:latest</Repository>
-  <Registry>https://github.com/mealie-recipes/mealie/pkgs/container/mealie</Registry>
+  <Repository>ghcr.io/catduckgnaf/mealie-mcp:latest</Repository>
+  <Registry>https://github.com/catduckgnaf/catduck-unraid-templates/pkgs/container/mealie-mcp</Registry>
   <Branch>
     <Tag>latest</Tag>
-    <TagDescription>Stable. Follows the newest published Mealie release, so Unraid offers each new release as a normal container update. Recommended.</TagDescription>
+    <TagDescription>Stable. Official Mealie stable image plus the opt-in MCP add-on, rebuilt daily from the matching official Mealie tag, so a new Mealie release can reach you up to about a day after upstream. Recommended.</TagDescription>
   </Branch>
   <Branch>
     <Tag>nightly</Tag>
-    <TagDescription>Development build, rebuilt from every commit to the mealie-next branch. Gets fixes and features early and may contain bugs.</TagDescription>
+    <TagDescription>Development. Official Mealie nightly (mealie-next) image plus the opt-in MCP add-on, rebuilt daily from the matching official Mealie tag. Gets fixes and features early and may contain bugs.</TagDescription>
   </Branch>
   <Network>bridge</Network>
   <Privileged>false</Privileged>
@@ -19,6 +19,14 @@
 
 This template keeps the container name and appdata directory as mealiev1, and maps host port 3000 to Mealie's container port 9000 by default, preserving existing install settings. Mealie listens on container port 9000.
 
+OPT-IN MCP ADD-ON: this image is the official Mealie image with an optional MCP server added (rldiao/mealie-mcp-server, MIT, not affiliated), so an AI assistant or agent that supports MCP can search, read and edit your recipes, meal plans and shopping lists. With MCP enable left at false, which is the default, this is plain Mealie and nothing listens on the MCP port.
+
+To use it, enable it in a second step: start the container, sign in to Mealie, create an API token under your user profile, API Tokens, then edit this container, paste the token into MCP API token, set MCP enable to true and apply. The endpoint is then http://[IP]:[PORT:8765]/mcp (Streamable HTTP). If MCP enable is true and no token is set, the container logs an error and runs as plain Mealie.
+
+SECURITY: the MCP server has no login of its own. Anyone who can reach the MCP port can act as the token's user and read, change or delete that user's recipes. Keep the port on your LAN, or put it behind a reverse proxy with a secret path and an IP allowlist. Do not forward it to the internet.
+
+The image is ghcr.io/catduckgnaf/mealie-mcp, built by this template repository from the official Mealie image and rebuilt daily.
+
 SMTP settings are optional. Configure them only if you want Mealie to send email. SQLite is the default database; PostgreSQL settings are available under advanced options.</Overview>
   <Category>Productivity:</Category>
   <WebUI>http://[IP]:[PORT:9000]</WebUI>
@@ -27,6 +35,7 @@ SMTP settings are optional. Configure them only if you want Mealie to send email
   <Config Name="Port" Target="9000" Default="" Mode="tcp" Description="Host port for the Mealie web interface" Type="Port" Display="always" Required="true" Mask="false">3000</Config>
   <Config Name="App Data" Target="/app/data" Default="/mnt/user/appdata/mealiev1" Mode="rw" Description="Persistent Mealie application data" Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/mealiev1</Config>
   <Config Name="ALLOW_SIGNUP" Target="ALLOW_SIGNUP" Default="" Mode="" Description="Allow new user registration" Type="Variable" Display="always" Required="false" Mask="false">false</Config>
+  <Config Name="MCP enable" Target="MEALIE_MCP_ENABLE" Default="false|true" Mode="" Description="Opt-in add-on. Leave false for plain Mealie. Set true only after you have created an API token in Mealie and entered it under MCP API token; then the MCP server listens on the MCP port. The token does not exist on first start, so enable this in a second step." Type="Variable" Display="always" Required="false" Mask="false">false</Config>
   <Config Name="DEFAULT_EMAIL" Target="DEFAULT_EMAIL" Default="" Mode="" Description="Optional default email address" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="SMTP_FROM_EMAIL" Target="SMTP_FROM_EMAIL" Default="" Mode="" Description="Email address used as the sender for outgoing email" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="SMTP_HOST" Target="SMTP_HOST" Default="" Mode="" Description="SMTP server hostname" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
@@ -45,4 +54,7 @@ SMTP settings are optional. Configure them only if you want Mealie to send email
   <Config Name="POSTGRES_SERVER" Target="POSTGRES_SERVER" Default="" Mode="" Description="PostgreSQL server" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="POSTGRES_PORT" Target="POSTGRES_PORT" Default="" Mode="" Description="PostgreSQL port" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
   <Config Name="POSTGRES_DB" Target="POSTGRES_DB" Default="" Mode="" Description="PostgreSQL database name" Type="Variable" Display="advanced" Required="false" Mask="false"></Config>
+  <Config Name="MCP port" Target="8765" Default="8765" Mode="tcp" Description="Host port for the MCP server (Streamable HTTP at /mcp). Only listens when MCP enable is true. There is no login on this port: keep it on your LAN or behind a reverse proxy." Type="Port" Display="advanced" Required="false" Mask="false">8765</Config>
+  <Config Name="MCP API token" Target="MEALIE_MCP_API_KEY" Default="" Mode="" Description="Mealie API token the MCP server acts as. Create it in Mealie under your user profile, API Tokens. The MCP server can do everything that user can do. Needed only when MCP enable is true." Type="Variable" Display="advanced" Required="false" Mask="true"></Config>
+  <Config Name="MCP AI import" Target="MEALIE_MCP_ENABLE_AI_IMPORT" Default="false|true" Mode="" Description="Also expose the AI recipe import tool (63 tools instead of 62). Leave false unless you want it." Type="Variable" Display="advanced" Required="false" Mask="false">false</Config>
 </Container>
