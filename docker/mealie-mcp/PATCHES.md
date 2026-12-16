@@ -5,7 +5,7 @@ opt-in add-on: the [rldiao/mealie-mcp-server](https://github.com/rldiao/mealie-m
 affiliated). With the add-on off, which is the default, the container is plain Mealie.
 
 Tags follow the base image: `latest` is built on `ghcr.io/mealie-recipes/mealie:latest` and `nightly` on
-`ghcr.io/mealie-recipes/mealie:nightly`. The template is `templates/mealie-mcp.xml`.
+`ghcr.io/mealie-recipes/mealie:nightly`. The Mealie template (`templates/mealie.xml`) installs this image.
 
 ## What is added
 
