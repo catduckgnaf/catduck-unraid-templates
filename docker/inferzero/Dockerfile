@@ -3,6 +3,7 @@
 FROM ubuntu:24.04
 ARG INFERZERO_RELEASE
 ARG INFERZERO_ASSET_SHA256
+ARG INFERZERO_KIT_ASSET_SHA256=""
 ARG INTEL_COMPUTE_RUNTIME_VERSION=26.44.40734.8
 ARG INTEL_IGC_VERSION=2.43.9
 ARG DEBIAN_FRONTEND=noninteractive
@@ -44,13 +45,23 @@ RUN set -eux; \
     test -n "$INFERZERO_RELEASE"; \
     test -n "$INFERZERO_ASSET_SHA256"; \
     api="https://api.github.com/repos/rizagp/inferzero/releases/tags/${INFERZERO_RELEASE}"; \
-    asset="$(curl -fsSL "$api" | sed -n 's/.*"browser_download_url": *"\([^"]*linux-x64\.tar\.gz\)".*/\1/p' | head -n 1)"; \
+    curl -fsSL "$api" -o /tmp/release.json; \
+    asset="$(sed -n 's/.*"browser_download_url": *"\([^"]*linux-x64\.tar\.gz\)".*/\1/p' /tmp/release.json | grep -v -- '-kit-' | head -n 1)"; \
     test -n "$asset"; \
     curl -fsSL "$asset" -o /tmp/inferzero.tar.gz; \
     echo "${INFERZERO_ASSET_SHA256}  /tmp/inferzero.tar.gz" | sha256sum -c -; \
-    tar -xzf /tmp/inferzero.tar.gz -C /opt; \
+    install -d /opt/inferzero; \
+    tar -xzf /tmp/inferzero.tar.gz -C /opt/inferzero --strip-components=1; \
     rm /tmp/inferzero.tar.gz; \
-    ln -s /opt/inferzero-*-linux-x64 /opt/inferzero
+    if [ -n "$INFERZERO_KIT_ASSET_SHA256" ]; then \
+        kit_asset="$(sed -n 's/.*"browser_download_url": *"\([^"]*-kit-linux-x64\.tar\.gz\)".*/\1/p' /tmp/release.json | head -n 1)"; \
+        test -n "$kit_asset"; \
+        curl -fsSL "$kit_asset" -o /tmp/inferzero-kit.tar.gz; \
+        echo "${INFERZERO_KIT_ASSET_SHA256}  /tmp/inferzero-kit.tar.gz" | sha256sum -c -; \
+        tar -xzf /tmp/inferzero-kit.tar.gz -C /opt/inferzero --strip-components=1; \
+        rm /tmp/inferzero-kit.tar.gz; \
+    fi; \
+    rm -f /tmp/release.json
 WORKDIR /opt/inferzero
 COPY entrypoint.sh /usr/local/bin/inferzero-entrypoint
 RUN chmod 0755 /usr/local/bin/inferzero-entrypoint
