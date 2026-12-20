@@ -21,12 +21,17 @@ ENV UV_PYTHON_INSTALL_DIR=/opt/mealie-mcp-python \
     UV_PROJECT_ENVIRONMENT=/opt/mealie-mcp \
     UV_COMPILE_BYTECODE=1 \
     UV_LINK_MODE=copy
+# `patch` is only needed here, to apply patches/registry.json to the upstream source; this stage is not shipped.
+RUN apt-get update && apt-get install -y --no-install-recommends patch && rm -rf /var/lib/apt/lists/*
+COPY patches /patches
+COPY apply_patches.py /usr/local/bin/apply_patches.py
 RUN set -eux; \
     test -n "$MEALIE_MCP_REF"; \
     mkdir /src; \
     curl -fsSL "https://codeload.github.com/rldiao/mealie-mcp-server/tar.gz/${MEALIE_MCP_REF}" \
         | tar -xz -C /src --strip-components=1; \
     cd /src; \
+    python3 /usr/local/bin/apply_patches.py /src /patches /licenses/mealie-mcp-patches.txt; \
     test -f uv.lock; \
     test -f LICENSE; \
     uv sync --frozen --no-dev --no-editable --python 3.12; \

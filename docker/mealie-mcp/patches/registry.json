@@ -1,0 +1,12 @@
+{
+  "_doc": "Patches applied to the upstream rldiao/mealie-mcp-server source at image build time, in order. A patch is skipped (not applied twice) when marker_text is already in marker_file, which means upstream has the change. .github/scripts/check_mealie_mcp_patches.py watches upstream_pr and the marker daily. To drop a patch: delete its entry and its file, and update PATCHES.md.",
+  "patches": [
+    {
+      "id": "server-instructions",
+      "patch": "0001-server-instructions.patch",
+      "upstream_pr": "rldiao/mealie-mcp-server#54",
+      "marker_file": "src/server.py",
+      "marker_text": "MEALIE_MCP_INSTRUCTIONS_FILE"
+    }
+  ]
+}

@@ -1,13 +1,16 @@
 #!/usr/bin/env python3
 """Smoke test for the mealie-mcp image. Usage: smoke_mealie_mcp.py IMAGE
 
-Runs the image four ways on one data volume and checks each:
+Runs the image five ways on one data volume and checks each:
   a. add-on off (MEALIE_MCP_ENABLE unset): Mealie healthy, nothing on 8765, no MCP process.
   b. add-on on with a real API token: 8765 answers MCP initialize (serverInfo name "mealie") and tools/list
      returns more than 50 tools; the MCP runs as PUID 911, not root; the token is not in the logs.
+     It also sets MEALIE_MCP_INSTRUCTIONS_FILE (a file on the data volume) and asserts the file's text is in
+     initialize result.instructions, with an inline MEALIE_MCP_INSTRUCTIONS set to other text that must lose.
   c. add-on on, no token: Mealie healthy, 8765 closed, one clear error line.
   d. add-on on, dummy token: Mealie healthy, 8765 closed. Upstream checks the token against Mealie when it
      starts and exits on a rejected one, so a dummy token cannot serve; Mealie must stay up regardless.
+  e. add-on on with the real token and only MEALIE_MCP_INSTRUCTIONS (inline): initialize returns that text.
 
 Scenario b needs a token Mealie accepts, so a throwaway one is created in the scenario a database through
 Mealie's first-run default account (masked in the log, never printed).
@@ -25,6 +28,8 @@ import uuid
 MIN_TOOLS = 50
 HEALTH_TIMEOUT = 300
 MCP_TIMEOUT = 120
+INSTRUCTIONS_TEXT = "Smoke test instructions.\nAsk before deleting anything."
+INSTRUCTIONS_PATH = "/app/data/mcp-instructions.md"
 MCP_HEADERS = {"Content-Type": "application/json", "Accept": "application/json, text/event-stream"}
 
 
@@ -159,12 +164,25 @@ def scenario_a(image, volume):
         c.remove()
 
 
+def write_instructions_file(image, volume):
+    """Put the instructions file on the data volume before the container starts (world readable, as on Unraid)."""
+    docker("run", "--rm", "-v", f"{volume}:/app/data", "-e", f"TEXT={INSTRUCTIONS_TEXT}",
+           "--entrypoint", "bash", image, "-c",
+           f"printf '%s\\n' \"$TEXT\" > {INSTRUCTIONS_PATH} && chmod 0644 {INSTRUCTIONS_PATH}")
+
+
 def scenario_b(image, volume, token):
-    c = Container(image, volume, "b", {"MEALIE_MCP_ENABLE": "true", "MEALIE_MCP_API_KEY": token})
+    write_instructions_file(image, volume)
+    # The inline variable is set too, to a different text: the file must win.
+    c = Container(image, volume, "b", {"MEALIE_MCP_ENABLE": "true", "MEALIE_MCP_API_KEY": token,
+                                       "MEALIE_MCP_INSTRUCTIONS_FILE": INSTRUCTIONS_PATH,
+                                       "MEALIE_MCP_INSTRUCTIONS": "inline text that must lose"})
     try:
         c.wait_healthy()
         expect(True, "b: Mealie healthy with the add-on on")
         port, init = wait_for_mcp(c)
+        got = (init or {}).get("result", {}).get("instructions")
+        expect(got == INSTRUCTIONS_TEXT, f"b: initialize returned the instructions from the file ({got!r})")
         name = (init or {}).get("result", {}).get("serverInfo", {}).get("name")
         expect(name == "mealie", f"b: initialize returned serverInfo name {name!r}")
         mcp_call(port, {"jsonrpc": "2.0", "method": "notifications/initialized"})
@@ -176,6 +194,19 @@ def scenario_b(image, volume, token):
         expect(token not in c.logs(), "b: the token is not in the container logs")
         license_check = docker("exec", c.name, "test", "-s", "/licenses/mealie-mcp-server-LICENSE", check=False)
         expect(license_check.returncode == 0, "b: upstream MIT LICENSE is in the image")
+    finally:
+        c.remove()
+
+
+def scenario_e(image, volume, token):
+    c = Container(image, volume, "e", {"MEALIE_MCP_ENABLE": "true", "MEALIE_MCP_API_KEY": token,
+                                       "MEALIE_MCP_INSTRUCTIONS": INSTRUCTIONS_TEXT})
+    try:
+        c.wait_healthy()
+        _, init = wait_for_mcp(c)
+        got = (init or {}).get("result", {}).get("instructions")
+        expect(got == INSTRUCTIONS_TEXT, f"e: initialize returned the inline instructions ({got!r})")
+        expect(INSTRUCTIONS_TEXT not in c.logs(), "e: the instructions text is not in the container logs")
     finally:
         c.remove()
 
@@ -203,6 +234,7 @@ def main():
     try:
         token = scenario_a(image, volume)
         scenario_b(image, volume, token)
+        scenario_e(image, volume, token)
         scenario_closed(image, volume, "c", {"MEALIE_MCP_ENABLE": "true"},
                         "c: a clear error line says the API key is missing", "MEALIE_MCP_API_KEY")
         scenario_closed(image, volume, "d", {"MEALIE_MCP_ENABLE": "true", "MEALIE_MCP_API_KEY": "dummy-key"},

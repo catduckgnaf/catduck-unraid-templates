@@ -1,5 +1,8 @@
 name: Upstream template watch
 
+# Also (daily): says when a patch carried in the mealie-mcp image (docker/mealie-mcp/patches/registry.json) has been
+# merged upstream, so it can be dropped. See docker/mealie-mcp/PATCHES.md.
+#
 # Daily check that our copy of a template still matches the maintainer's own
 # template upstream (currently McCloudS/subgen subgen.xml). Notification only:
 # it opens one `upstream-template` issue with the diff when they differ and
@@ -23,3 +26,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: python3 .github/scripts/check_upstream_template.py --report
+      - name: Check whether carried Mealie MCP patches are now upstream
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 .github/scripts/check_mealie_mcp_patches.py --report
