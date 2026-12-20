@@ -175,6 +175,16 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
+    def do_GET(self):
+        if self.path != "/healthz":
+            self.send_error(404)
+            return
+        self.send_response(200)
+        self.send_header("Content-Length", "2")
+        self.send_header("Cache-Control", "no-store")
+        self.end_headers()
+        self.wfile.write(b"ok")
+
     def do_POST(self):
         try:
             length = int(self.headers.get("Content-Length", "-1"))
@@ -195,11 +205,13 @@ class Handler(BaseHTTPRequestHandler):
 
 
 def main():
-    token_path = required("TOKEN_FILE")
-    with open(token_path, encoding="utf-8") as file:
-        token = file.read().strip()
+    token = os.getenv("AUTH_TOKEN", "").strip()
     if not token:
-        raise RuntimeError("token file is empty")
+        token_path = required("TOKEN_FILE")
+        with open(token_path, encoding="utf-8") as file:
+            token = file.read().strip()
+    if not token:
+        raise RuntimeError("auth token is empty")
     worker = LazyWorker(json_argv("WORKER_COMMAND"), json_argv("VRAM_COMMAND"),
                         required("GPU_ADMISSION_LOCK"))
     server = ThreadingHTTPServer((required("LISTEN_HOST"), int(os.getenv("LISTEN_PORT", "8097"))), Handler)

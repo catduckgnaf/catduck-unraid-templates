@@ -84,6 +84,23 @@ class ProxyTests(unittest.TestCase):
             {"type": "text", "text": "read this"},
             {"type": "image_url", "image_url": {"url": "data:image/png;base64,AA=="}}]}]}).encode()
 
+    def test_health_endpoint_is_available_without_worker_start(self):
+        httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        setattr(httpd, "proxy", self.proxy)
+        thread = threading.Thread(target=httpd.serve_forever)
+        thread.start()
+        try:
+            connection = server.http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=1)
+            connection.request("GET", "/healthz")
+            response = connection.getresponse()
+            self.assertEqual(response.status, 200)
+            self.assertEqual(response.read(), b"ok")
+            connection.close()
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join()
+
     def test_requires_bearer_token(self):
         status, _ = self.proxy.submit("", "/v1/chat/completions", self.body)
         self.assertEqual(status, 401)

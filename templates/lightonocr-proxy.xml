@@ -1,0 +1,26 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>lightonocr-proxy</Name>
+  <Repository>ghcr.io/catduckgnaf/lightonocr-proxy:latest</Repository>
+  <!-- single-image: one published image (latest), so there is no image to pick -->
+  <Registry>https://github.com/catduckgnaf/catduck-unraid-templates/pkgs/container/lightonocr-proxy</Registry>
+  <Network>host</Network>
+  <Privileged>false</Privileged>
+  <Support>https://github.com/catduckgnaf/catduck-unraid-templates/issues</Support>
+  <Project>https://github.com/catduckgnaf/catduck-unraid-templates</Project>
+  <Overview>Authenticated, lazy LightOnOCR OpenAI-compatible proxy. It starts llama-server as a child process only for OCR requests, holds the shared GPU admission lock while the worker is alive, and stops it after 45 seconds idle. No Docker socket or host PID access is used. Host networking is used so LISTEN_HOST can bind only the configured Unraid LAN address. The container uses the pinned upstream llama.cpp image, NVIDIA runtime, and the selected GPU. Models are mounted read-only. Set a secret token before starting; the container exits if it is missing. Enter the model command and VRAM probe as JSON argv arrays in the environment fields. See the repository README for deploy and rollback steps.</Overview>
+  <Category>Tools:Utilities Productivity:</Category>
+  <TemplateURL>https://raw.githubusercontent.com/catduckgnaf/catduck-unraid-templates/main/templates/lightonocr-proxy.xml</TemplateURL>
+  <ExtraParams>--runtime=nvidia</ExtraParams>
+  <Config Name="Listen host" Target="LISTEN_HOST" Default="" Mode="" Description="Set the host's intended LAN interface address. Do not bind to 0.0.0.0 or expose the service outside the trusted LAN." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="Listen port" Target="LISTEN_PORT" Default="8097" Mode="" Description="Proxy port, available only on the configured LAN address." Type="Variable" Display="always" Required="true" Mask="false">8097</Config>
+  <Config Name="Bearer token" Target="AUTH_TOKEN" Default="" Mode="" Description="Required secret for Authorization: Bearer. Set a strong random value; never use a public or shared default." Type="Variable" Display="always" Required="true" Mask="true"/>
+  <Config Name="OCR models" Target="/models/ocr" Default="" Mode="ro" Description="Read-only host folder containing the LightOnOCR GGUF model and matching mmproj file. Set the host folder used for OCR models." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="GPU admission lock" Target="/run/gpu-admission.lock" Default="" Mode="rw" Description="Select the existing shared host GPU admission lock file; do not create a separate lock." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="NVIDIA GPU UUID" Target="NVIDIA_VISIBLE_DEVICES" Default="" Mode="" Description="Select the same GPU used by the other inference service." Type="Variable" Display="always" Required="true" Mask="false"/>
+  <Config Name="NVIDIA driver capabilities" Target="NVIDIA_DRIVER_CAPABILITIES" Default="compute,utility" Mode="" Description="Required CUDA compute and nvidia-smi utility capabilities." Type="Variable" Display="advanced" Required="true" Mask="false">compute,utility</Config>
+  <Config Name="Worker command (JSON argv)" Target="WORKER_COMMAND" Default="[&quot;/app/llama-server&quot;,&quot;--model&quot;,&quot;/models/ocr/LightOnOCR-2-1B-Q8_0.gguf&quot;,&quot;--mmproj&quot;,&quot;/models/ocr/mmproj-LightOnOCR-2-1B-Q8_0.gguf&quot;,&quot;--host&quot;,&quot;127.0.0.1&quot;,&quot;--port&quot;,&quot;{port}&quot;,&quot;--n-gpu-layers&quot;,&quot;99&quot;,&quot;--ctx-size&quot;,&quot;8192&quot;,&quot;--parallel&quot;,&quot;1&quot;]" Mode="" Description="JSON argv array for the validated child-process worker; paths are inside /models/ocr and {port} is substituted by the proxy." Type="Variable" Display="advanced" Required="true" Mask="false">[&quot;/app/llama-server&quot;,&quot;--model&quot;,&quot;/models/ocr/LightOnOCR-2-1B-Q8_0.gguf&quot;,&quot;--mmproj&quot;,&quot;/models/ocr/mmproj-LightOnOCR-2-1B-Q8_0.gguf&quot;,&quot;--host&quot;,&quot;127.0.0.1&quot;,&quot;--port&quot;,&quot;{port}&quot;,&quot;--n-gpu-layers&quot;,&quot;99&quot;,&quot;--ctx-size&quot;,&quot;8192&quot;,&quot;--parallel&quot;,&quot;1&quot;]</Config>
+  <Config Name="VRAM probe command (JSON argv)" Target="VRAM_COMMAND" Default="[&quot;nvidia-smi&quot;,&quot;--query-gpu=memory.free&quot;,&quot;--format=csv,noheader,nounits&quot;]" Mode="" Description="Must print one integer: free VRAM in MiB on the selected GPU. The container exposes only the GPU selected above." Type="Variable" Display="advanced" Required="true" Mask="false">[&quot;nvidia-smi&quot;,&quot;--query-gpu=memory.free&quot;,&quot;--format=csv,noheader,nounits&quot;]</Config>
+  <Config Name="Minimum free VRAM MiB" Target="MIN_FREE_MIB" Default="5500" Mode="" Description="Worker starts only when the GPU reports at least this much free memory." Type="Variable" Display="advanced" Required="true" Mask="false">5500</Config>
+  <Config Name="Idle teardown seconds" Target="IDLE_SECONDS" Default="45" Mode="" Description="Stop the worker and release the admission lock after this many idle seconds." Type="Variable" Display="advanced" Required="true" Mask="false">45</Config>
+</Container>
