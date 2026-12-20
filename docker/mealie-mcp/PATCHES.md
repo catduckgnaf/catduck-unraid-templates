@@ -42,6 +42,38 @@ process that receives signals.
 The endpoint is Streamable HTTP at `/mcp`. The upstream server has no login of its own: anyone who can reach the
 port acts as the token's user. Keep it on the LAN or behind a reverse proxy with a secret path and an IP allowlist.
 
+## Patches carried on top of upstream
+
+The image builds upstream at one exact commit and applies the patches listed in
+`docker/mealie-mcp/patches/registry.json` before installing it (`docker/mealie-mcp/apply_patches.py`, run in the
+build stage; the `patch` tool is not in the shipped image). The patches that were applied are listed in
+`/licenses/mealie-mcp-patches.txt` inside the image.
+
+| Patch | Upstream PR | What it does |
+| :--- | :--- | :--- |
+| `server-instructions` (`patches/0001-server-instructions.patch`) | [rldiao/mealie-mcp-server#54](https://github.com/rldiao/mealie-mcp-server/pull/54) | Upstream variables `MEALIE_MCP_INSTRUCTIONS` (inline text) and `MEALIE_MCP_INSTRUCTIONS_FILE` (path; the file wins) are passed to FastMCP `instructions=`, so the text appears in the MCP `initialize` response (`result.instructions`). A named file that is unreadable, not UTF-8 or empty stops the MCP server at startup. Unset means no instructions. |
+
+Container variables, named like the other `MEALIE_MCP_*` ones and passed to upstream unchanged (the entrypoint's
+scrubbed environment would otherwise drop them):
+
+| Variable | Default | Meaning |
+| :--- | :--- | :--- |
+| `MEALIE_MCP_INSTRUCTIONS_FILE` | unset | Path inside the container to a text file, for example `/app/data/mcp-instructions.md`. Wins over the inline variable. If it is set and unreadable the MCP server exits and the supervisor retries with backoff; Mealie keeps running. |
+| `MEALIE_MCP_INSTRUCTIONS` | unset | Inline instructions text. |
+
+The text is advice for the client's model. Nothing is enforced server-side. Restart the container after editing it.
+
+### Knowing when a patch can go
+
+- **Build:** a patch is applied only when its `marker_text` is not yet in `marker_file` of the upstream source. When
+  upstream already has the change the patch is skipped, so it is never applied twice. If a patch no longer applies
+  cleanly (upstream changed the same lines) the build fails instead of shipping a half patch.
+- **Daily:** the `Upstream template watch` workflow also runs `.github/scripts/check_mealie_mcp_patches.py --report`.
+  It looks at the upstream PR and at the marker on upstream's default branch, and opens one `mealie-mcp-patch` issue
+  ("Mealie MCP patch can be dropped: <id>") when upstream has the change. It never edits the registry.
+- **Dropping a patch:** delete the patch file and its registry entry, remove its row here, and rebuild. The
+  entrypoint and template variables stay; they pass the same upstream variables through.
+
 ## Build inputs
 
 `BASE_TAG` (default `latest`) picks the Mealie image. `MEALIE_MCP_REF` is an upstream commit SHA or tag; the
@@ -55,4 +87,5 @@ digest and upstream commit and rebuilds only when one changed.
   test cannot run it on the CI runner, so it is not published.
 - Upstream checks its token against Mealie when it starts and exits if Mealie rejects it. A wrong token therefore
   shows as repeated restarts in the log, and Mealie keeps running.
-- The smoke test (`.github/scripts/smoke_mealie_mcp.py`) runs in the image workflow before any tag is pushed.
+- The smoke test (`.github/scripts/smoke_mealie_mcp.py`) runs in the image workflow before any tag is pushed. It
+  also checks that instructions from a file (and, separately, inline) appear in the `initialize` response.

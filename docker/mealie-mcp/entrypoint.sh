@@ -10,6 +10,8 @@
 #
 # The API key is never printed and is not passed on a command line.
 
+# The MCP variables are exported inside the launch subshell only, so the "modified in a subshell" notes are expected.
+# shellcheck disable=SC2030,SC2031
 RUN_SH=/app/run.sh
 MCP_BIN=/opt/mealie-mcp/bin/mealie-mcp-server
 
@@ -34,6 +36,9 @@ scrub_env() {
 supervise_mcp() {
     local uid="$1" gid="$2" base_url="$3" port="$4" ai_import="$5" key="$6"
     local delay=2 started rc
+    # Optional server instructions, passed through to the upstream variables of the same name (see PATCHES.md).
+    # Read them before scrub_env wipes the environment; the text may be multi-line.
+    local instructions="${MEALIE_MCP_INSTRUCTIONS-}" instructions_file="${MEALIE_MCP_INSTRUCTIONS_FILE-}"
     unset MEALIE_MCP_API_KEY
     log "waiting for Mealie at ${base_url} before starting the MCP server"
     until curl -fsS -o /dev/null --max-time 5 "${base_url%/}/api/app/about" 2>/dev/null; do
@@ -47,6 +52,8 @@ supervise_mcp() {
             export MEALIE_BASE_URL="$base_url" MEALIE_API_KEY="$key" MCP_TRANSPORT=streamable-http \
                 MCP_HOST=0.0.0.0 MCP_PORT="$port" MEALIE_ENABLE_AI_IMPORT="$ai_import" \
                 HOME=/tmp PYTHONUNBUFFERED=1 PYTHONDONTWRITEBYTECODE=1
+            if [ -n "$instructions" ]; then export MEALIE_MCP_INSTRUCTIONS="$instructions"; fi
+            if [ -n "$instructions_file" ]; then export MEALIE_MCP_INSTRUCTIONS_FILE="$instructions_file"; fi
             cd /tmp || exit 1
             if [ "$(id -u)" = 0 ]; then
                 exec gosu "${uid}:${gid}" "$MCP_BIN"
@@ -104,6 +111,11 @@ start_mcp() {
             ai_import=false
             ;;
     esac
+    if [ -n "${MEALIE_MCP_INSTRUCTIONS_FILE:-}" ] && [ ! -f "$MEALIE_MCP_INSTRUCTIONS_FILE" ]; then
+        # Upstream refuses to start on an unreadable instructions file and the supervisor keeps retrying, so Mealie
+        # stays up and the MCP port stays closed; say why here as well. (Readability by PUID is upstream's check.)
+        err "MEALIE_MCP_INSTRUCTIONS_FILE does not name a file; the MCP server will not start until it does."
+    fi
     if [ ! -x "$MCP_BIN" ] || ! command -v gosu >/dev/null 2>&1 || ! command -v curl >/dev/null 2>&1; then
         err "The MCP server, gosu or curl is missing from this image; starting Mealie without the MCP server."
         return 1
