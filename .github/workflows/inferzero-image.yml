@@ -100,10 +100,20 @@ jobs:
           RELEASE: ${{ steps.release.outputs.release }}
         run: |
           set -eu
-          gh api "repos/rizagp/inferzero/releases/tags/$RELEASE" --jq '[.assets[] | select(.name | endswith("linux-x64.tar.gz"))][0] | [.name, .digest] | @tsv' > asset.tsv
+          release_json=$(mktemp)
+          trap 'rm -f "$release_json"' EXIT
+          gh api "repos/rizagp/inferzero/releases/tags/$RELEASE" > "$release_json"
+          jq -r '[.assets[] | select((.name | endswith("linux-x64.tar.gz")) and (.name | contains("-kit-") | not))][0] | [.name, .digest] | @tsv' "$release_json" > asset.tsv
           IFS="$(printf '\t')" read -r name digest < asset.tsv
           test -n "$name"
           case "$digest" in sha256:*) echo "sha256=${digest#sha256:}" >> "$GITHUB_OUTPUT" ;; *) echo "Missing release asset sha256" >&2; exit 1 ;; esac
+          jq -r '[.assets[] | select(.name | endswith("-kit-linux-x64.tar.gz"))][0] | if . then [.name, .digest] | @tsv else "" end' "$release_json" > kit.tsv
+          IFS="$(printf '\t')" read -r kit_name kit_digest < kit.tsv || true
+          if [ -n "${kit_name:-}" ]; then
+            case "${kit_digest:-}" in sha256:*) echo "kit_sha256=${kit_digest#sha256:}" >> "$GITHUB_OUTPUT" ;; *) echo "Missing kit release asset sha256" >&2; exit 1 ;; esac
+          else
+            echo "kit_sha256=" >> "$GITHUB_OUTPUT"
+          fi
       - uses: docker/metadata-action@v5
         if: steps.registry.outputs.build == 'true'
         id: meta
@@ -123,6 +133,7 @@ jobs:
           build-args: |
             INFERZERO_RELEASE=${{ steps.release.outputs.release }}
             INFERZERO_ASSET_SHA256=${{ steps.asset.outputs.sha256 }}
+            INFERZERO_KIT_ASSET_SHA256=${{ steps.asset.outputs.kit_sha256 }}
           tags: inferzero-smoke:test
           cache-to: type=gha,mode=max
       - name: Smoke test (no GPU on the runner, so binaries and libraries only)
@@ -155,6 +166,7 @@ jobs:
           build-args: |
             INFERZERO_RELEASE=${{ steps.release.outputs.release }}
             INFERZERO_ASSET_SHA256=${{ steps.asset.outputs.sha256 }}
+            INFERZERO_KIT_ASSET_SHA256=${{ steps.asset.outputs.kit_sha256 }}
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}
           cache-from: type=gha
