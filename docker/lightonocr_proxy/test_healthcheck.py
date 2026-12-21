@@ -40,12 +40,12 @@ def run_probe(host, port):
 
 class HealthUrlTests(unittest.TestCase):
     def test_uses_configured_host_and_port(self):
-        self.assertEqual(healthcheck.health_url({"LISTEN_HOST": "192.168.1.5", "LISTEN_PORT": "9100"}),
-                         "http://192.168.1.5:9100/healthz")
+        self.assertEqual(healthcheck.health_url({"LISTEN_HOST": "192.0.2.5", "LISTEN_PORT": "9100"}),
+                         "http://192.0.2.5:9100/healthz")
 
     def test_default_port(self):
-        self.assertEqual(healthcheck.health_url({"LISTEN_HOST": "192.168.1.5"}),
-                         "http://192.168.1.5:8097/healthz")
+        self.assertEqual(healthcheck.health_url({"LISTEN_HOST": "192.0.2.5"}),
+                         "http://192.0.2.5:8097/healthz")
 
     def test_wildcard_bind_probes_loopback(self):
         self.assertEqual(healthcheck.health_url({"LISTEN_HOST": "0.0.0.0", "LISTEN_PORT": "8097"}),
@@ -94,7 +94,7 @@ class HealthProbeTests(unittest.TestCase):
             def __exit__(self, *exc):
                 return False
 
-        with patch.dict("os.environ", {"LISTEN_HOST": "192.168.1.5"}), \
+        with patch.dict("os.environ", {"LISTEN_HOST": "192.0.2.5"}), \
                 patch("urllib.request.urlopen", return_value=Response()):
             self.assertEqual(healthcheck.main(), 1)
 

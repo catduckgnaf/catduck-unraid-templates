@@ -2,6 +2,7 @@
 """Small authenticated lazy proxy for an OpenAI-compatible vision worker."""
 import base64
 import fcntl
+import hmac
 import http.client
 import json
 import os
@@ -13,6 +14,7 @@ from urllib.parse import urlsplit
 
 MAX_BODY = int(os.getenv("MAX_BODY_BYTES", "12000000"))
 REQUEST_TIMEOUT = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "90"))
+BODY_READ_TIMEOUT = float(os.getenv("BODY_READ_TIMEOUT_SECONDS", "30"))
 IDLE_SECONDS = float(os.getenv("IDLE_SECONDS", "45"))
 MIN_FREE_MIB = int(os.getenv("MIN_FREE_MIB", "5500"))
 WORKER_PORT = int(os.getenv("WORKER_PORT", "18080"))
@@ -140,8 +142,11 @@ class Proxy:
         self.worker, self.token, self.timeout, self.max_body = worker, token, timeout, max_body
         self.busy = threading.Lock()
 
+    def authorized(self, authorization):
+        return hmac.compare_digest(authorization.encode(), ("Bearer " + self.token).encode())
+
     def submit(self, authorization, path, body):
-        if authorization != "Bearer " + self.token:
+        if not self.authorized(authorization):
             return 401, {"error": {"message": "unauthorized", "type": "authentication_error"}}
         if path != "/v1/chat/completions":
             return 404, {"error": {"message": "not found", "type": "invalid_request_error"}}
@@ -186,7 +191,35 @@ class Proxy:
             self.busy.release()
 
 
+class BodyReadError(Exception):
+    pass
+
+
+def read_body(rfile, length, timeout, sock=None):
+    """Read exactly length bytes within an overall deadline."""
+    deadline = time.monotonic() + timeout
+    chunks, remaining = [], length
+    while remaining > 0:
+        left = deadline - time.monotonic()
+        if left <= 0:
+            raise BodyReadError("body read deadline exceeded")
+        try:
+            if sock is not None:
+                sock.settimeout(left)
+            chunk = rfile.read1(min(remaining, 65536)) if hasattr(rfile, "read1") else rfile.read(min(remaining, 65536))
+        except (OSError, TimeoutError) as exc:
+            raise BodyReadError("body read failed") from exc
+        if not chunk:
+            raise BodyReadError("incomplete body")
+        chunks.append(chunk)
+        remaining -= len(chunk)
+    return b"".join(chunks)
+
+
 class Handler(BaseHTTPRequestHandler):
+    # Socket timeout for every read on the connection (request line, headers, body).
+    timeout = BODY_READ_TIMEOUT
+
     def log_message(self, fmt, *args):
         return
 
@@ -208,7 +241,20 @@ class Handler(BaseHTTPRequestHandler):
         if length < 0 or length > self.server.proxy.max_body:
             self.send_error(413 if length > self.server.proxy.max_body else 400)
             return
-        body = self.rfile.read(length)
+        if not self.server.proxy.authorized(self.headers.get("Authorization", "")):
+            self.close_connection = True
+            self.send_error(401)
+            return
+        try:
+            body = read_body(self.rfile, length,
+                             getattr(self.server, "body_read_timeout", BODY_READ_TIMEOUT), self.connection)
+        except BodyReadError:
+            self.close_connection = True
+            try:
+                self.send_error(408)
+            except OSError:
+                pass
+            return
         status, result = self.server.proxy.submit(self.headers.get("Authorization", ""), self.path, body)
         data = json.dumps(result, separators=(",", ":")).encode()
         self.send_response(status)
@@ -231,6 +277,7 @@ def main():
                         required("GPU_ADMISSION_LOCK"))
     server = ThreadingHTTPServer((required("LISTEN_HOST"), int(os.getenv("LISTEN_PORT", "8097"))), Handler)
     server.proxy = Proxy(worker, token)
+    server.body_read_timeout = BODY_READ_TIMEOUT
     try:
         server.serve_forever()
     finally:

@@ -1,9 +1,11 @@
 import fcntl
 import json
 import os
+import socket
 import sys
 import tempfile
 import threading
+import time
 import unittest
 from pathlib import Path
 from unittest.mock import patch
@@ -204,6 +206,48 @@ class ProxyTests(unittest.TestCase):
     def test_only_openai_chat_endpoint_is_forwarded(self):
         status, _ = self.proxy.submit("Bearer secret", "/v1/models", self.body)
         self.assertEqual(status, 404)
+
+    def _serve(self, body_read_timeout):
+        httpd = server.ThreadingHTTPServer(("127.0.0.1", 0), server.Handler)
+        httpd.proxy = self.proxy
+        httpd.body_read_timeout = body_read_timeout
+        thread = threading.Thread(target=httpd.serve_forever)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        return httpd
+
+    def _post_partial(self, httpd, auth, declared, sent):
+        sock = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5)
+        self.addCleanup(sock.close)
+        head = (f"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: {auth}\r\n"
+                f"Content-Type: application/json\r\nContent-Length: {declared}\r\n\r\n").encode()
+        sock.sendall(head + sent)
+        started = time.monotonic()
+        data = sock.recv(4096)
+        return data, time.monotonic() - started
+
+    def test_stalled_body_read_times_out_with_408(self):
+        httpd = self._serve(0.5)
+        data, elapsed = self._post_partial(httpd, "Bearer secret", 400, b"{")
+        self.assertTrue(data.startswith(b"HTTP/1.0 408") or data.startswith(b"HTTP/1.1 408"), data[:40])
+        self.assertLess(elapsed, 3)
+
+    def test_unauthenticated_stalled_body_is_rejected_without_waiting(self):
+        httpd = self._serve(30)
+        data, elapsed = self._post_partial(httpd, "Bearer wrong", 400, b"{")
+        self.assertIn(b" 401 ", data.split(b"\r\n")[0])
+        self.assertLess(elapsed, 3)
+
+    def test_read_body_returns_complete_body(self):
+        import io
+        self.assertEqual(server.read_body(io.BytesIO(b"abcdef"), 6, 1), b"abcdef")
+
+    def test_read_body_rejects_short_body(self):
+        import io
+        with self.assertRaises(server.BodyReadError):
+            server.read_body(io.BytesIO(b"abc"), 6, 1)
 
 
 if __name__ == "__main__":
