@@ -6,6 +6,7 @@ import hmac
 import http.client
 import json
 import os
+import socket
 import subprocess
 import threading
 import time
@@ -15,6 +16,8 @@ from urllib.parse import urlsplit
 MAX_BODY = int(os.getenv("MAX_BODY_BYTES", "12000000"))
 REQUEST_TIMEOUT = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "90"))
 BODY_READ_TIMEOUT = float(os.getenv("BODY_READ_TIMEOUT_SECONDS", "30"))
+HEADER_READ_TIMEOUT = float(os.getenv("HEADER_READ_TIMEOUT_SECONDS", "10"))
+MAX_CONNECTIONS = int(os.getenv("MAX_CONNECTIONS", "32"))
 IDLE_SECONDS = float(os.getenv("IDLE_SECONDS", "45"))
 MIN_FREE_MIB = int(os.getenv("MIN_FREE_MIB", "5500"))
 WORKER_PORT = int(os.getenv("WORKER_PORT", "18080"))
@@ -216,6 +219,30 @@ def read_body(rfile, length, timeout, sock=None):
     return b"".join(chunks)
 
 
+class BoundedHTTPServer(ThreadingHTTPServer):
+    """Threading server that caps concurrent connections; extras are dropped at accept."""
+
+    def __init__(self, address, handler, max_connections=MAX_CONNECTIONS):
+        self.slots = threading.BoundedSemaphore(max_connections)
+        super().__init__(address, handler)
+
+    def process_request(self, request, client_address):
+        if not self.slots.acquire(blocking=False):
+            self.shutdown_request(request)
+            return
+        try:
+            super().process_request(request, client_address)
+        except BaseException:
+            self.slots.release()
+            raise
+
+    def process_request_thread(self, request, client_address):
+        try:
+            super().process_request_thread(request, client_address)
+        finally:
+            self.slots.release()
+
+
 class Handler(BaseHTTPRequestHandler):
     # Socket timeout for every read on the connection (request line, headers, body).
     timeout = BODY_READ_TIMEOUT
@@ -223,7 +250,30 @@ class Handler(BaseHTTPRequestHandler):
     def log_message(self, fmt, *args):
         return
 
+    def handle_one_request(self):
+        # The socket timeout is per read, so a client trickling bytes could hold this
+        # thread forever. Cut the connection if the request line and headers are not
+        # complete within one overall deadline; do_GET/do_POST cancel it.
+        deadline = getattr(self.server, "header_read_timeout", HEADER_READ_TIMEOUT)
+        self._header_timer = threading.Timer(deadline, self._abort_connection)
+        self._header_timer.daemon = True
+        self._header_timer.start()
+        try:
+            super().handle_one_request()
+        finally:
+            self._header_timer.cancel()
+
+    def _abort_connection(self):
+        try:
+            self.connection.shutdown(socket.SHUT_RDWR)
+        except OSError:
+            pass
+
+    def _headers_complete(self):
+        self._header_timer.cancel()
+
     def do_GET(self):
+        self._headers_complete()
         if self.path != "/healthz":
             self.send_error(404)
             return
@@ -234,6 +284,7 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b"ok")
 
     def do_POST(self):
+        self._headers_complete()
         try:
             length = int(self.headers.get("Content-Length", "-1"))
         except ValueError:
@@ -275,8 +326,9 @@ def main():
         raise RuntimeError("auth token is empty")
     worker = LazyWorker(json_argv("WORKER_COMMAND"), json_argv("VRAM_COMMAND"),
                         required("GPU_ADMISSION_LOCK"))
-    server = ThreadingHTTPServer((required("LISTEN_HOST"), int(os.getenv("LISTEN_PORT", "8097"))), Handler)
+    server = BoundedHTTPServer((required("LISTEN_HOST"), int(os.getenv("LISTEN_PORT", "8097"))), Handler)
     server.proxy = Proxy(worker, token)
+    server.header_read_timeout = HEADER_READ_TIMEOUT
     server.body_read_timeout = BODY_READ_TIMEOUT
     try:
         server.serve_forever()

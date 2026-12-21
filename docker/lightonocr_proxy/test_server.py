@@ -240,6 +240,61 @@ class ProxyTests(unittest.TestCase):
         self.assertIn(b" 401 ", data.split(b"\r\n")[0])
         self.assertLess(elapsed, 3)
 
+    def _serve_bounded(self, header_timeout, max_connections):
+        httpd = server.BoundedHTTPServer(("127.0.0.1", 0), server.Handler, max_connections)
+        httpd.proxy = self.proxy
+        httpd.header_read_timeout = header_timeout
+        thread = threading.Thread(target=httpd.serve_forever)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(httpd.server_close)
+        self.addCleanup(httpd.shutdown)
+        return httpd
+
+    def test_trickled_headers_are_cut_off_by_overall_deadline(self):
+        httpd = self._serve_bounded(0.5, 4)
+        sock = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5)
+        self.addCleanup(sock.close)
+        started = time.monotonic()
+        sock.sendall(b"GET /healthz HTTP/1.1\r\n")
+        closed = False
+        while time.monotonic() - started < 4:
+            try:
+                sock.sendall(b"X-Slow: a\r\n")
+            except OSError:
+                closed = True
+                break
+            time.sleep(0.1)
+        self.assertTrue(closed, "server kept the trickling connection open")
+        self.assertLess(time.monotonic() - started, 3)
+
+    def test_connections_beyond_the_cap_are_dropped(self):
+        httpd = self._serve_bounded(30, 2)
+        held = []
+        for _ in range(2):
+            sock = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5)
+            self.addCleanup(sock.close)
+            held.append(sock)
+        extra = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5)
+        self.addCleanup(extra.close)
+        try:
+            self.assertEqual(extra.recv(1), b"")
+        except ConnectionResetError:
+            pass
+        held[0].close()
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            conn = server.http.client.HTTPConnection("127.0.0.1", httpd.server_port, timeout=2)
+            try:
+                conn.request("GET", "/healthz")
+                if conn.getresponse().status == 200:
+                    return
+            except (OSError, server.http.client.HTTPException):
+                time.sleep(0.1)
+            finally:
+                conn.close()
+        self.fail("slot was not released after a held connection closed")
+
     def test_read_body_returns_complete_body(self):
         import io
         self.assertEqual(server.read_body(io.BytesIO(b"abcdef"), 6, 1), b"abcdef")
