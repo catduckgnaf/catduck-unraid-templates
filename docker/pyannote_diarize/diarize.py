@@ -73,7 +73,7 @@ def build_parser():
         "failed verification; 14 inference failed; 15 output failed schema validation; "
         "16 output could not be written.",
     )
-    p.add_argument("--input", required=True, help="audio file; opened read-only, never modified")
+    p.add_argument("--input", help="audio file; opened read-only, never modified (required except --self-check)")
     p.add_argument("--output", help="JSON file to create (must not exist unless --overwrite)")
     p.add_argument("--overwrite", action="store_true", help="replace an existing output file")
     p.add_argument("--max-duration-seconds", type=_duration, default=DEFAULT_MAX_DURATION,
@@ -494,6 +494,9 @@ def main(argv=None, rt=None):
         self_check()
         return EXIT_OK
     signal.signal(signal.SIGTERM, _term)
+    if not args.input:
+        log("error: --input is required")
+        return EXIT_USAGE
     try:
         return run(args, rt or Runtime())
     except CliError as exc:

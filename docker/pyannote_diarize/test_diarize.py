@@ -130,6 +130,10 @@ class HelpTests(unittest.TestCase):
         self.assertIn("--token-stdin", out.stdout)
         self.assertNotIn("--token ", out.stdout)
 
+    def test_missing_input_is_usage_error(self):
+        with patch("sys.stderr", io.StringIO()):
+            self.assertEqual(diarize.main([]), diarize.EXIT_USAGE)
+
     def test_max_duration_ceiling_enforced_by_parser(self):
         for bad in ("0", "3601", "-5", "abc"):
             with self.assertRaises(SystemExit) as ctx, patch("sys.stderr", io.StringIO()):
