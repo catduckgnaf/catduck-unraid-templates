@@ -67,6 +67,8 @@ class LazyWorker:
 
     def get(self):
         with self.guard:
+            if self.closing:
+                raise RuntimeError("proxy is shutting down")
             if self.process and self.process.poll() is None:
                 self.last_used = self.clock()
                 self.active += 1
@@ -391,8 +393,10 @@ def main():
     try:
         server.serve_forever()
     finally:
-        server.server_close()
+        # Worker first: closing it interrupts a request that is still waiting for the
+        # worker to become ready, and refuses any request that arrives after this point.
         worker.close()
+        server.server_close()
 
 
 if __name__ == "__main__":

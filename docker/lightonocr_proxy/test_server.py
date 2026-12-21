@@ -180,6 +180,9 @@ class WorkerTests(unittest.TestCase):
                 self.assertEqual(len(polls), 1)  # gave up at once, not after the readiness timeout
                 self.assertIsNone(worker.process)
                 self.assertIsNone(worker.lock_handle)
+                with self.assertRaisesRegex(RuntimeError, "shutting down"):
+                    worker.get()  # and nothing new starts once shutdown has begun
+                self.assertEqual(len(polls), 1)
             finally:
                 worker.close()
 

@@ -8,6 +8,7 @@ import socket
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import unittest
 from pathlib import Path
@@ -70,7 +71,7 @@ def wait_until(condition, seconds, message):
 
 
 class EndToEndTests(unittest.TestCase):
-    def start(self, idle_seconds):
+    def start(self, idle_seconds, worker_command=None):
         directory = tempfile.TemporaryDirectory()
         self.addCleanup(directory.cleanup)
         self.lock_path = os.path.join(directory.name, "gpu.lock")
@@ -83,7 +84,7 @@ class EndToEndTests(unittest.TestCase):
             "WORKER_PORT": str(self.worker_port),
             "GPU_ADMISSION_LOCK": self.lock_path,
             "IDLE_SECONDS": str(idle_seconds),
-            "WORKER_COMMAND": json.dumps([sys.executable, "-c", FAKE_WORKER, "{port}"]),
+            "WORKER_COMMAND": json.dumps(worker_command or [sys.executable, "-c", FAKE_WORKER, "{port}"]),
             "VRAM_COMMAND": json.dumps([sys.executable, "-c", "print(6000)"]),
         }
         self.proxy = subprocess.Popen([sys.executable, str(SERVER)], env=env)
@@ -139,6 +140,37 @@ class EndToEndTests(unittest.TestCase):
         self.proxy.send_signal(signal.SIGTERM)
         self.assertEqual(self.proxy.wait(timeout=10), 0)  # clean exit, not killed by the signal
         self.assertFalse(listening(self.worker_port))
+        self.assertTrue(self.lock_is_free())
+
+    def test_sigterm_during_worker_startup_does_not_wait_for_readiness(self):
+        # A worker that never becomes ready: the request sits in the readiness wait,
+        # which would otherwise last the full request timeout (90 seconds).
+        pid_file = tempfile.NamedTemporaryFile(suffix=".pid")
+        self.addCleanup(pid_file.close)
+        self.start(idle_seconds=600, worker_command=[
+            sys.executable, "-c",
+            "import os, sys, time; open(sys.argv[1], 'w').write(str(os.getpid())); time.sleep(600)",
+            pid_file.name])
+        outcome = []
+
+        def request():
+            try:
+                outcome.append(self.post()[0])
+            except (OSError, http.client.HTTPException) as error:
+                outcome.append(error)
+
+        thread = threading.Thread(target=request)
+        thread.start()
+        self.addCleanup(thread.join)
+        wait_until(lambda: os.path.getsize(pid_file.name) > 0, 10, "worker was never started")
+        worker_pid = int(Path(pid_file.name).read_text())
+        self.assertFalse(self.lock_is_free())
+        started = time.monotonic()
+        self.proxy.send_signal(signal.SIGTERM)
+        self.assertEqual(self.proxy.wait(timeout=10), 0)
+        self.assertLess(time.monotonic() - started, 5)
+        with self.assertRaises(ProcessLookupError):  # stopped and reaped, not left behind
+            os.kill(worker_pid, 0)
         self.assertTrue(self.lock_is_free())
 
 
