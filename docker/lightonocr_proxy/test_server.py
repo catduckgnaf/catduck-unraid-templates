@@ -57,6 +57,89 @@ class WorkerTests(unittest.TestCase):
             fcntl.flock(contender.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
             contender.close()
 
+    def test_request_longer_than_idle_interval_is_not_interrupted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            now = [0.0]
+            worker = server.LazyWorker(["fake"], ["vram"], os.path.join(directory, "gpu.lock"),
+                idle=45, process_factory=FakeProcess, clock=lambda: now[0])
+            try:
+                worker.stop_event.set()  # drive the reaper manually, deterministically
+                worker.reaper.join(timeout=3)
+                _start_without_network(worker)
+                process = worker.process
+                self.assertEqual(worker.get(), worker.port)  # request admitted
+                now[0] = 100.0  # in-flight longer than the 45s idle interval
+                worker.stop_event.clear()
+                self.reap_once(worker)
+                self.assertIs(worker.process, process)
+                self.assertFalse(process.terminated)
+                self.assertIsNotNone(worker.lock_handle)
+                worker.release()  # response finished, idle timer restarts now
+                now[0] = 120.0
+                self.reap_once(worker)
+                self.assertIs(worker.process, process)
+                now[0] = 146.0
+                self.reap_once(worker)
+                self.assertTrue(process.terminated)
+                self.assertIsNone(worker.process)
+                self.assertIsNone(worker.lock_handle)
+            finally:
+                worker.close()
+
+    def test_unexpected_exit_is_reaped_and_next_start_succeeds(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path = os.path.join(directory, "gpu.lock")
+            worker = server.LazyWorker(["fake"], ["vram"], lock_path,
+                process_factory=FakeProcess, sleep=lambda s: None)
+            worker.stop_event.set()
+            worker.reaper.join(timeout=3)
+            worker._free_mib = lambda: 6000
+            class HealthResponse:
+                status = 200
+                def read(self):
+                    return b"ok"
+            class HealthConnection:
+                def __init__(self, *args, **kwargs):
+                    pass
+                def request(self, *args, **kwargs):
+                    pass
+                def getresponse(self):
+                    return HealthResponse()
+                def close(self):
+                    pass
+            try:
+                with patch("server.http.client.HTTPConnection", HealthConnection):
+                    worker.get()
+                    worker.release()
+                    crashed = worker.process
+                    crashed.returncode = 137  # worker dies on its own after becoming ready
+                    self.reap_once(worker)
+                    self.assertIsNone(worker.process)
+                    self.assertIsNone(worker.lock_handle)
+                    contender = open(lock_path, "a+")
+                    fcntl.flock(contender.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)  # lock was released
+                    fcntl.flock(contender.fileno(), fcntl.LOCK_UN)
+                    contender.close()
+                    self.assertEqual(worker.get(), worker.port)
+                    self.assertIsNot(worker.process, crashed)
+                    # Exit with no reaper pass in between must also recover on the next get().
+                    worker.release()
+                    second = worker.process
+                    second.returncode = 1
+                    self.assertEqual(worker.get(), worker.port)
+                    self.assertIsNot(worker.process, second)
+                    self.assertIsNotNone(worker.lock_handle)
+            finally:
+                worker.close()
+
+    @staticmethod
+    def reap_once(worker):
+        """Run exactly one reaper pass."""
+        calls = iter([False, True])
+        worker.stop_event = type("Once", (), {"wait": lambda s, t: next(calls), "set": lambda s: None,
+                                              "clear": lambda s: None})()
+        worker._reap()
+
     def test_vram_below_floor_prevents_worker_start(self):
         with tempfile.TemporaryDirectory() as directory:
             worker = server.LazyWorker(["fake"], ["vram"], os.path.join(directory, "gpu.lock"),
@@ -78,7 +161,7 @@ def _start_without_network(worker):
 
 class ProxyTests(unittest.TestCase):
     def setUp(self):
-        self.worker = type("Worker", (), {"get": lambda s: 1234, "touch": lambda s: None})()
+        self.worker = type("Worker", (), {"get": lambda s: 1234, "release": lambda s: None})()
         self.proxy = server.Proxy(self.worker, "secret", timeout=1, max_body=500)
         self.body = json.dumps({"messages": [{"role": "user", "content": [
             {"type": "text", "text": "read this"},

@@ -42,6 +42,7 @@ class LazyWorker:
         self.process = None
         self.lock_handle = None
         self.last_used = 0
+        self.active = 0
         self.guard = threading.RLock()
         self.stop_event = threading.Event()
         self.reaper = threading.Thread(target=self._reap, daemon=True)
@@ -56,7 +57,10 @@ class LazyWorker:
         with self.guard:
             if self.process and self.process.poll() is None:
                 self.last_used = self.clock()
+                self.active += 1
                 return self.port
+            # A worker that exited on its own still holds the stale lock handle.
+            self._stop_locked()
             os.makedirs(os.path.dirname(self.lock_path) or ".", exist_ok=True)
             self.lock_handle = open(self.lock_path, "a+")
             try:
@@ -83,6 +87,7 @@ class LazyWorker:
                         conn.close()
                         if response.status < 500:
                             self.last_used = self.clock()
+                            self.active += 1
                             return self.port
                     except OSError:
                         pass
@@ -92,8 +97,10 @@ class LazyWorker:
                 self._stop_locked()
                 raise
 
-    def touch(self):
+    def release(self):
+        """Mark one request finished; idle time counts from this moment."""
         with self.guard:
+            self.active = max(0, self.active - 1)
             self.last_used = self.clock()
 
     def _stop_locked(self):
@@ -106,6 +113,7 @@ class LazyWorker:
                     self.process.kill()
                     self.process.wait(timeout=5)
             self.process = None
+        self.active = 0
         if self.lock_handle is not None:
             fcntl.flock(self.lock_handle.fileno(), fcntl.LOCK_UN)
             self.lock_handle.close()
@@ -114,7 +122,11 @@ class LazyWorker:
     def _reap(self):
         while not self.stop_event.wait(1):
             with self.guard:
-                if self.process and self.process.poll() is None and self.clock() - self.last_used >= self.idle:
+                if self.process is None:
+                    continue
+                if self.process.poll() is not None:
+                    self._stop_locked()
+                elif self.active == 0 and self.clock() - self.last_used >= self.idle:
                     self._stop_locked()
 
     def close(self):
@@ -150,15 +162,16 @@ class Proxy:
             return 400, {"error": {"message": "invalid OpenAI chat completion request", "type": "invalid_request_error"}}
         if not self.busy.acquire(blocking=False):
             return 503, {"error": {"message": "OCR worker busy", "type": "server_error"}}
+        acquired = False
         try:
             port = self.worker.get()
+            acquired = True
             conn = http.client.HTTPConnection("127.0.0.1", port, timeout=self.timeout)
             conn.request("POST", path, body=body, headers={"Content-Type": "application/json"})
             response = conn.getresponse()
             payload = response.read(self.max_body + 1)
             status = response.status
             conn.close()
-            self.worker.touch()
             if len(payload) > self.max_body:
                 return 502, {"error": {"message": "worker response too large", "type": "server_error"}}
             try:
@@ -168,6 +181,8 @@ class Proxy:
         except (OSError, TimeoutError, subprocess.SubprocessError, RuntimeError):
             return 503, {"error": {"message": "OCR worker unavailable", "type": "server_error"}}
         finally:
+            if acquired:
+                self.worker.release()
             self.busy.release()
 
 
