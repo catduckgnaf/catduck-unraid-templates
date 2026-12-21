@@ -142,6 +142,47 @@ class WorkerTests(unittest.TestCase):
                                               "clear": lambda s: None})()
         worker._reap()
 
+    def test_unparsable_vram_probe_fails_cleanly_and_releases_lock(self):
+        with tempfile.TemporaryDirectory() as directory:
+            lock_path = os.path.join(directory, "gpu.lock")
+            # Two GPUs visible: the probe prints two lines instead of one integer.
+            worker = server.LazyWorker(["fake"], [sys.executable, "-c", "print('4000'); print('6000')"],
+                lock_path, process_factory=FakeProcess)
+            try:
+                with self.assertRaisesRegex(RuntimeError, "one integer"):
+                    worker.get()
+                self.assertIsNone(worker.process)
+                self.assertIsNone(worker.lock_handle)
+                contender = open(lock_path, "a+")
+                fcntl.flock(contender.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                contender.close()
+            finally:
+                worker.close()
+
+    def test_close_interrupts_a_worker_that_is_still_loading(self):
+        with tempfile.TemporaryDirectory() as directory:
+            polls = []
+
+            def never_ready(*args, **kwargs):
+                raise ConnectionRefusedError
+
+            def closing_arrives(seconds):
+                polls.append(seconds)
+                worker.closing = True  # what close() sets from the shutdown path
+
+            worker = server.LazyWorker(["fake"], ["vram"], os.path.join(directory, "gpu.lock"),
+                process_factory=FakeProcess, sleep=closing_arrives)
+            worker._free_mib = lambda: 6000
+            try:
+                with patch("server.http.client.HTTPConnection", never_ready):
+                    with self.assertRaisesRegex(RuntimeError, "shutting down"):
+                        worker.get()
+                self.assertEqual(len(polls), 1)  # gave up at once, not after the readiness timeout
+                self.assertIsNone(worker.process)
+                self.assertIsNone(worker.lock_handle)
+            finally:
+                worker.close()
+
     def test_vram_below_floor_prevents_worker_start(self):
         with tempfile.TemporaryDirectory() as directory:
             worker = server.LazyWorker(["fake"], ["vram"], os.path.join(directory, "gpu.lock"),
@@ -202,6 +243,44 @@ class ProxyTests(unittest.TestCase):
             self.proxy.busy.release()
         self.assertEqual(status, 503)
         self.assertIn("busy", result["error"]["message"])
+
+    def test_worker_start_failure_returns_503_and_frees_the_proxy(self):
+        def fail():
+            raise RuntimeError("VRAM probe must print one integer (free MiB)")
+        self.worker.get = fail
+        released = []
+        self.worker.release = lambda: released.append(True)
+        status, result = self.proxy.submit("Bearer secret", "/v1/chat/completions", self.body)
+        self.assertEqual(status, 503)
+        self.assertIn("unavailable", result["error"]["message"])
+        self.assertEqual(released, [])  # nothing was admitted, so nothing to release
+        self.assertTrue(self.proxy.busy.acquire(blocking=False))
+        self.proxy.busy.release()
+
+    def test_worker_answering_with_garbage_returns_503(self):
+        listener = socket.socket()
+        listener.bind(("127.0.0.1", 0))
+        listener.listen(1)
+        self.addCleanup(listener.close)
+
+        def garbage_answer():
+            conn, _ = listener.accept()
+            with conn:
+                conn.settimeout(5)
+                while b"\r\n\r\n" not in conn.recv(65536):
+                    pass
+                conn.sendall(b"not an http reply\r\n\r\n")
+
+        thread = threading.Thread(target=garbage_answer)
+        thread.start()
+        self.addCleanup(thread.join)
+        released = []
+        self.worker.get = lambda: listener.getsockname()[1]
+        self.worker.release = lambda: released.append(True)
+        status, result = self.proxy.submit("Bearer secret", "/v1/chat/completions", self.body)
+        self.assertEqual(status, 503)
+        self.assertIn("unavailable", result["error"]["message"])
+        self.assertEqual(released, [True])
 
     def test_only_openai_chat_endpoint_is_forwarded(self):
         status, _ = self.proxy.submit("Bearer secret", "/v1/models", self.body)
@@ -326,14 +405,96 @@ class ProxyTests(unittest.TestCase):
             httpd.server_close()
             thread.join()
 
-    def test_read_body_returns_complete_body(self):
-        import io
-        self.assertEqual(server.read_body(io.BytesIO(b"abcdef"), 6, 1), b"abcdef")
+    def test_request_cut_off_at_the_header_deadline_is_never_dispatched(self):
+        httpd = self._serve_bounded(0.3, 4)
+        with patch.object(server.Handler, "do_GET") as dispatched:
+            sock = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5)
+            self.addCleanup(sock.close)
+            sock.sendall(b"GET /healthz HTTP/1.1\r\nHost: x\r\n")  # headers never finish
+            self.assertEqual(sock.recv(4096), b"")  # closed with no reply
+            time.sleep(0.3)  # give a wrongly dispatched handler time to run
+            dispatched.assert_not_called()
 
-    def test_read_body_rejects_short_body(self):
-        import io
-        with self.assertRaises(server.BodyReadError):
-            server.read_body(io.BytesIO(b"abc"), 6, 1)
+    def test_rejections_are_openai_style_json(self):
+        httpd = self._serve(30)
+        for auth, declared, expected in (("Bearer wrong", "400", 401), ("Bearer secret", "501", 413),
+                                         ("Bearer secret", "many", 411)):
+            sock = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5)
+            self.addCleanup(sock.close)
+            sock.sendall((f"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: {auth}\r\n"
+                          f"Content-Length: {declared}\r\n\r\n").encode())
+            head, _, payload = sock.makefile("rb").read().partition(b"\r\n\r\n")
+            self.assertIn(f" {expected} ".encode(), head.split(b"\r\n")[0])
+            self.assertIn("message", json.loads(payload)["error"])
+
+    def test_body_shorter_than_declared_is_rejected(self):
+        httpd = self._serve(30)
+        sock = socket.create_connection(("127.0.0.1", httpd.server_port), timeout=5)
+        self.addCleanup(sock.close)
+        sock.sendall(b"POST /v1/chat/completions HTTP/1.1\r\nHost: x\r\nAuthorization: Bearer secret\r\n"
+                     b"Content-Length: 400\r\n\r\n{")
+        sock.shutdown(socket.SHUT_WR)  # client stops sending but still reads
+        self.assertIn(b" 400 ", sock.recv(4096).split(b"\r\n")[0])
+
+
+class RequestReaderTests(unittest.TestCase):
+    def setUp(self):
+        self.ours, self.theirs = socket.socketpair()
+        self.addCleanup(self.ours.close)
+        self.addCleanup(self.theirs.close)
+
+    def test_reads_lines_then_an_exact_body(self):
+        reader = server.RequestReader(self.ours, 2, 7)
+        self.theirs.sendall(b"GET / HTTP/1.1\r\nA: b\r\n\r\nabcdefXYZ")
+        self.assertEqual(reader.readline(65537), b"GET / HTTP/1.1\r\n")
+        self.assertEqual(reader.readline(65537), b"A: b\r\n")
+        self.assertEqual(reader.readline(65537), b"\r\n")
+        self.assertEqual(reader.read(6), b"abcdef")
+
+    def test_readline_stops_at_the_limit(self):
+        reader = server.RequestReader(self.ours, 2, 7)
+        self.theirs.sendall(b"x" * 10 + b"\n")
+        self.assertEqual(reader.readline(4), b"xxxx")
+        self.assertEqual(reader.readline(65537), b"x" * 6 + b"\n")
+
+    def test_short_stream_returns_what_arrived(self):
+        reader = server.RequestReader(self.ours, 2, 7)
+        self.theirs.sendall(b"abc")
+        self.theirs.close()
+        self.assertEqual(reader.read(6), b"abc")
+        self.assertEqual(reader.readline(65537), b"")
+
+    def test_trickled_bytes_share_one_deadline(self):
+        reader = server.RequestReader(self.ours, 0.4, 7)
+        stop = threading.Event()
+
+        def trickle():
+            while not stop.wait(0.05):  # each byte arrives well inside any per-read timeout
+                try:
+                    self.theirs.sendall(b"x")
+                except OSError:
+                    return
+
+        thread = threading.Thread(target=trickle)
+        thread.start()
+        self.addCleanup(thread.join)
+        self.addCleanup(stop.set)
+        started = time.monotonic()
+        with self.assertRaises(TimeoutError):
+            reader.read(1000)
+        self.assertLess(time.monotonic() - started, 2)
+
+    def test_read_timeout_does_not_leak_into_the_response_write(self):
+        reader = server.RequestReader(self.ours, 0.2, 7)
+        self.theirs.sendall(b"abc")
+        self.assertEqual(reader.read(3), b"abc")
+        self.assertEqual(self.ours.gettimeout(), 7)
+        with self.assertRaises(TimeoutError):
+            reader.read(5)  # stalls: nothing more is sent
+        self.assertEqual(self.ours.gettimeout(), 7)
+        reader.restart(2)  # the body gets its own budget
+        self.theirs.sendall(b"defgh")
+        self.assertEqual(reader.read(5), b"defgh")
 
 
 if __name__ == "__main__":

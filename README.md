@@ -48,11 +48,11 @@ The DockerMan template runs an authenticated proxy that starts the pinned llama.
 4. Set a strong unique **Bearer token** in the masked field. Keep it in a password manager and do not put it in a shell history, public issue, or unredacted log.
 5. Keep the `WORKER_COMMAND` and `VRAM_COMMAND` values as JSON argv arrays. The worker command uses the validated `/app/llama-server` executable, loopback worker port, 99 GPU layers, 8192 context, and one parallel slot. `VRAM_COMMAND` must query only the selected GPU and return one integer in MiB. Keep the minimum free VRAM at 5500 MiB unless a measured safe change is approved.
 6. Set **Network Type** to host (required for the LAN-only bind) and set **Listen host** to the host's intended LAN interface address. Do not expose or proxy the port outside the trusted LAN. Leave **Privileged** disabled.
-7. Start the container through DockerMan. Confirm its health check passes: it probes `/healthz` on the configured Listen host and Listen port, so a custom port or LAN address needs no extra setting and no additional port is opened. A client sends `POST /v1/chat/completions` with `Authorization: Bearer <token>` and an image in the last user message. The worker should exit 45 seconds after the request ends and release the admission lock.
+7. Start the container through DockerMan. Confirm its health check passes: it probes `/healthz` on the configured Listen host and Listen port, so a custom port or LAN address needs no extra setting and no additional port is opened. A client sends `POST /v1/chat/completions` with `Authorization: Bearer <token>` and an image in the last user message. The worker should exit 45 seconds after the request ends and release the admission lock. Stopping the container stops the worker and releases the lock immediately.
 
 ### Rollback
 
-1. In DockerMan, stop and disable **LightOnOCR Proxy**. Do not stop, restart, reconfigure, or otherwise touch L2, Kokoro, or other services.
+1. In DockerMan, stop and disable **LightOnOCR Proxy**. Leave every other container running and unchanged, including the other GPU service that shares the admission lock.
 2. Confirm the proxy container and its child `llama-server` process are stopped and the shared admission lock is released.
 3. Remove only the LightOnOCR Proxy container if rollback requires removal. Retain the model files and shared lock file; remove neither.
 4. Remove only the proxy's LAN route/firewall allowance if one was added. Do not alter an existing service endpoint.

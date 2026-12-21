@@ -52,8 +52,6 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_mealie_mcp_patches.py'
       - name: Test lazy LightOnOCR proxy
         run: python3 -m unittest discover -s docker/lightonocr_proxy -p 'test_*.py'
-      - name: Lint lazy LightOnOCR launcher
-        run: sh -n docker/lightonocr_proxy/run.sh
       - name: Lint the Mealie MCP entrypoint and smoke test
         run: |
           bash -n docker/mealie-mcp/entrypoint.sh

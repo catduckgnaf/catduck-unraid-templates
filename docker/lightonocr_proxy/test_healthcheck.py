@@ -28,8 +28,8 @@ class ServedProxy:
         self.thread.join()
 
 
-def run_probe(host, port):
-    env = {"PATH": "/usr/bin:/bin"}
+def run_probe(host, port, extra_env=None):
+    env = {"PATH": "/usr/bin:/bin", **(extra_env or {})}
     if host is not None:
         env["LISTEN_HOST"] = host
     if port is not None:
@@ -55,6 +55,12 @@ class HealthUrlTests(unittest.TestCase):
         self.assertEqual(healthcheck.health_url({"LISTEN_HOST": "fd00::5", "LISTEN_PORT": "8097"}),
                          "http://[fd00::5]:8097/healthz")
 
+    def test_bracketed_and_padded_hosts_match_what_the_server_binds(self):
+        self.assertEqual(healthcheck.health_url({"LISTEN_HOST": " [fd00::5] ", "LISTEN_PORT": "8097"}),
+                         "http://[fd00::5]:8097/healthz")
+        self.assertEqual(healthcheck.health_url({"LISTEN_HOST": "[::]", "LISTEN_PORT": "8097"}),
+                         "http://[::1]:8097/healthz")
+
     def test_missing_host_is_an_error(self):
         with self.assertRaises(RuntimeError):
             healthcheck.health_url({"LISTEN_PORT": "8097"})
@@ -72,6 +78,13 @@ class HealthProbeTests(unittest.TestCase):
             self.assertEqual(run_probe("127.0.0.2", service.port), 0)
             # The old hard-coded probe target does not answer on this bind.
             self.assertEqual(run_probe("127.0.0.1", service.port), 1)
+
+    def test_proxy_variables_do_not_redirect_the_probe(self):
+        with ServedProxy("127.0.0.1") as service:
+            # Port 9 (discard) answers nothing: the probe passes only if it ignores the proxy.
+            dead_proxy = {"http_proxy": "http://127.0.0.1:9", "HTTP_PROXY": "http://127.0.0.1:9",
+                          "all_proxy": "http://127.0.0.1:9"}
+            self.assertEqual(run_probe("127.0.0.1", service.port, dead_proxy), 0)
 
     def test_unhealthy_when_nothing_listens(self):
         with ServedProxy("127.0.0.1") as service:
@@ -95,7 +108,7 @@ class HealthProbeTests(unittest.TestCase):
                 return False
 
         with patch.dict("os.environ", {"LISTEN_HOST": "192.0.2.5"}), \
-                patch("urllib.request.urlopen", return_value=Response()):
+                patch("healthcheck.open_url", return_value=Response()):
             self.assertEqual(healthcheck.main(), 1)
 
 

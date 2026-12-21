@@ -1,23 +1,24 @@
 #!/usr/bin/env python3
 """Small authenticated lazy proxy for an OpenAI-compatible vision worker."""
-import base64
 import fcntl
 import hmac
 import http.client
 import ipaddress
 import json
 import os
+import signal
 import socket
 import subprocess
+import sys
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
-from urllib.parse import urlsplit
 
 MAX_BODY = int(os.getenv("MAX_BODY_BYTES", "12000000"))
 REQUEST_TIMEOUT = float(os.getenv("REQUEST_TIMEOUT_SECONDS", "90"))
 BODY_READ_TIMEOUT = float(os.getenv("BODY_READ_TIMEOUT_SECONDS", "30"))
 HEADER_READ_TIMEOUT = float(os.getenv("HEADER_READ_TIMEOUT_SECONDS", "10"))
+WRITE_TIMEOUT = float(os.getenv("WRITE_TIMEOUT_SECONDS", "30"))
 MAX_CONNECTIONS = int(os.getenv("MAX_CONNECTIONS", "32"))
 IDLE_SECONDS = float(os.getenv("IDLE_SECONDS", "45"))
 MIN_FREE_MIB = int(os.getenv("MIN_FREE_MIB", "5500"))
@@ -50,6 +51,7 @@ class LazyWorker:
         self.last_used = 0
         self.active = 0
         self.guard = threading.RLock()
+        self.closing = False
         self.stop_event = threading.Event()
         self.reaper = threading.Thread(target=self._reap, daemon=True)
         self.reaper.start()
@@ -57,7 +59,11 @@ class LazyWorker:
     def _free_mib(self):
         result = subprocess.run(self.vram_command, check=True, capture_output=True,
                                 text=True, timeout=10)
-        return int(result.stdout.strip())
+        try:
+            return int(result.stdout.strip())
+        except ValueError:
+            # More than one GPU visible, or a probe that prints units or a header.
+            raise RuntimeError("VRAM probe must print one integer (free MiB)") from None
 
     def get(self):
         with self.guard:
@@ -83,6 +89,9 @@ class LazyWorker:
                     stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
                 deadline = self.clock() + REQUEST_TIMEOUT
                 while self.clock() < deadline:
+                    if self.closing:
+                        # Shutdown must not wait out a slow model load.
+                        raise RuntimeError("proxy is shutting down")
                     if self.process.poll() is not None:
                         raise RuntimeError("worker exited before readiness")
                     try:
@@ -136,6 +145,7 @@ class LazyWorker:
                     self._stop_locked()
 
     def close(self):
+        self.closing = True
         self.stop_event.set()
         with self.guard:
             self._stop_locked()
@@ -187,7 +197,8 @@ class Proxy:
                 return status, json.loads(payload)
             except (ValueError, json.JSONDecodeError):
                 return 502, {"error": {"message": "invalid worker response", "type": "server_error"}}
-        except (OSError, TimeoutError, subprocess.SubprocessError, RuntimeError):
+        except (OSError, http.client.HTTPException, subprocess.SubprocessError, RuntimeError):
+            # HTTPException covers a worker whose reply is not valid HTTP.
             return 503, {"error": {"message": "OCR worker unavailable", "type": "server_error"}}
         finally:
             if acquired:
@@ -195,29 +206,59 @@ class Proxy:
             self.busy.release()
 
 
-class BodyReadError(Exception):
-    pass
+class RequestReader:
+    """Socket reader that charges every read to one overall deadline.
 
+    A plain socket timeout applies to each read, so a client that trickles one
+    byte at a time never trips it. Here the request line and headers share one
+    time budget, and the body gets another, however the bytes are paced.
+    """
 
-def read_body(rfile, length, timeout, sock=None):
-    """Read exactly length bytes within an overall deadline."""
-    deadline = time.monotonic() + timeout
-    chunks, remaining = [], length
-    while remaining > 0:
-        left = deadline - time.monotonic()
+    def __init__(self, sock, timeout, write_timeout):
+        self.sock, self.write_timeout = sock, write_timeout
+        self.buffer = bytearray()
+        self.restart(timeout)
+
+    def restart(self, timeout):
+        self.deadline = time.monotonic() + timeout
+
+    def _fill(self):
+        left = self.deadline - time.monotonic()
         if left <= 0:
-            raise BodyReadError("body read deadline exceeded")
+            raise TimeoutError("request read deadline exceeded")
+        self.sock.settimeout(left)
         try:
-            if sock is not None:
-                sock.settimeout(left)
-            chunk = rfile.read1(min(remaining, 65536)) if hasattr(rfile, "read1") else rfile.read(min(remaining, 65536))
-        except (OSError, TimeoutError) as exc:
-            raise BodyReadError("body read failed") from exc
-        if not chunk:
-            raise BodyReadError("incomplete body")
-        chunks.append(chunk)
-        remaining -= len(chunk)
-    return b"".join(chunks)
+            chunk = self.sock.recv(65536)
+        finally:
+            # The shrinking read timeout must not carry over to the response write.
+            self.sock.settimeout(self.write_timeout)
+        self.buffer += chunk
+        return bool(chunk)
+
+    def _take(self, count):
+        data = bytes(self.buffer[:count])
+        del self.buffer[:count]
+        return data
+
+    def readline(self, limit=-1):
+        """One line including its newline, cut at limit bytes or at end of stream."""
+        while True:
+            newline = self.buffer.find(b"\n")
+            if newline >= 0 and (limit < 0 or newline < limit):
+                return self._take(newline + 1)
+            if 0 <= limit <= len(self.buffer):
+                return self._take(limit)
+            if not self._fill():
+                return self._take(len(self.buffer))
+
+    def read(self, size):
+        """Exactly size bytes, or fewer if the client closed the connection first."""
+        while len(self.buffer) < size and self._fill():
+            pass
+        return self._take(size)
+
+    def close(self):
+        self.buffer.clear()
 
 
 def address_family_for(host):
@@ -253,38 +294,33 @@ class BoundedHTTPServer(ThreadingHTTPServer):
         finally:
             self.slots.release()
 
+    def handle_error(self, request, client_address):
+        # A client that goes away mid-request is routine; anyone on the LAN can cause
+        # it, so it must not print a traceback each time.
+        if isinstance(sys.exc_info()[1], (ConnectionError, TimeoutError)):
+            return
+        super().handle_error(request, client_address)
+
+
+def error(status, message, kind="invalid_request_error"):
+    return status, {"error": {"message": message, "type": kind}}
+
 
 class Handler(BaseHTTPRequestHandler):
-    # Socket timeout for every read on the connection (request line, headers, body).
-    timeout = BODY_READ_TIMEOUT
+    # Bounds each response write. Reads are bounded by the RequestReader deadlines.
+    # Replies are HTTP/1.0, so every connection carries exactly one request.
+    timeout = WRITE_TIMEOUT
+
+    def setup(self):
+        super().setup()
+        self.rfile.close()
+        self.rfile = RequestReader(
+            self.connection, getattr(self.server, "header_read_timeout", HEADER_READ_TIMEOUT), self.timeout)
 
     def log_message(self, fmt, *args):
         return
 
-    def handle_one_request(self):
-        # The socket timeout is per read, so a client trickling bytes could hold this
-        # thread forever. Cut the connection if the request line and headers are not
-        # complete within one overall deadline; do_GET/do_POST cancel it.
-        deadline = getattr(self.server, "header_read_timeout", HEADER_READ_TIMEOUT)
-        self._header_timer = threading.Timer(deadline, self._abort_connection)
-        self._header_timer.daemon = True
-        self._header_timer.start()
-        try:
-            super().handle_one_request()
-        finally:
-            self._header_timer.cancel()
-
-    def _abort_connection(self):
-        try:
-            self.connection.shutdown(socket.SHUT_RDWR)
-        except OSError:
-            pass
-
-    def _headers_complete(self):
-        self._header_timer.cancel()
-
     def do_GET(self):
-        self._headers_complete()
         if self.path != "/healthz":
             self.send_error(404)
             return
@@ -295,29 +331,32 @@ class Handler(BaseHTTPRequestHandler):
         self.wfile.write(b"ok")
 
     def do_POST(self):
-        self._headers_complete()
+        self.reply(*self.answer())
+
+    def answer(self):
+        proxy = self.server.proxy
         try:
-            length = int(self.headers.get("Content-Length", "-1"))
+            length = int(self.headers.get("Content-Length", ""))
         except ValueError:
             length = -1
-        if length < 0 or length > self.server.proxy.max_body:
-            self.send_error(413 if length > self.server.proxy.max_body else 400)
-            return
-        if not self.server.proxy.authorized(self.headers.get("Authorization", "")):
-            self.close_connection = True
-            self.send_error(401)
-            return
+        if length < 0:
+            return error(411, "Content-Length is required")
+        if length > proxy.max_body:
+            return error(413, "request too large")
+        # Authorize on the headers alone, so an unauthenticated client never gets a body read.
+        authorization = self.headers.get("Authorization", "")
+        if not proxy.authorized(authorization):
+            return error(401, "unauthorized", "authentication_error")
+        self.rfile.restart(getattr(self.server, "body_read_timeout", BODY_READ_TIMEOUT))
         try:
-            body = read_body(self.rfile, length,
-                             getattr(self.server, "body_read_timeout", BODY_READ_TIMEOUT), self.connection)
-        except BodyReadError:
-            self.close_connection = True
-            try:
-                self.send_error(408)
-            except OSError:
-                pass
-            return
-        status, result = self.server.proxy.submit(self.headers.get("Authorization", ""), self.path, body)
+            body = self.rfile.read(length)
+        except TimeoutError:
+            return error(408, "request body was not received in time")
+        if len(body) != length:
+            return error(400, "request body is shorter than Content-Length")
+        return proxy.submit(authorization, self.path, body)
+
+    def reply(self, status, result):
         data = json.dumps(result, separators=(",", ":")).encode()
         self.send_response(status)
         self.send_header("Content-Type", "application/json")
@@ -325,6 +364,10 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Cache-Control", "no-store")
         self.end_headers()
         self.wfile.write(data)
+
+
+def _terminate(signum, frame):
+    raise SystemExit(0)
 
 
 def main():
@@ -337,10 +380,14 @@ def main():
         raise RuntimeError("auth token is empty")
     worker = LazyWorker(json_argv("WORKER_COMMAND"), json_argv("VRAM_COMMAND"),
                         required("GPU_ADMISSION_LOCK"))
-    server = BoundedHTTPServer((required("LISTEN_HOST"), int(os.getenv("LISTEN_PORT", "8097"))), Handler)
+    server = BoundedHTTPServer((required("LISTEN_HOST").strip(), int(os.getenv("LISTEN_PORT", "8097"))), Handler)
     server.proxy = Proxy(worker, token)
     server.header_read_timeout = HEADER_READ_TIMEOUT
     server.body_read_timeout = BODY_READ_TIMEOUT
+    # The proxy is PID 1 in the container, where an unhandled SIGTERM is ignored and
+    # `docker stop` would wait out its grace period and then kill. Exit cleanly instead,
+    # so the worker is stopped and the admission lock released right away.
+    signal.signal(signal.SIGTERM, _terminate)
     try:
         server.serve_forever()
     finally:
