@@ -4,7 +4,7 @@
   <Repository>ghcr.io/catduckgnaf/pyannote-diarize:latest</Repository>
   <!-- single-image: one published NVIDIA CUDA image; CPU inference is not supported -->
   <Registry>https://github.com/catduckgnaf/catduck-unraid-templates/pkgs/container/pyannote-diarize</Registry>
-  <Network>bridge</Network>
+  <Network>none</Network>
   <Privileged>false</Privileged>
   <Support>https://github.com/catduckgnaf/catduck-unraid-templates/issues</Support>
   <Project>https://github.com/catduckgnaf/catduck-unraid-templates</Project>
