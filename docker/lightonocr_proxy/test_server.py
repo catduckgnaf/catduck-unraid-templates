@@ -295,6 +295,37 @@ class ProxyTests(unittest.TestCase):
                 conn.close()
         self.fail("slot was not released after a held connection closed")
 
+    def test_address_family_follows_listen_host(self):
+        self.assertEqual(server.address_family_for("192.0.2.5"), socket.AF_INET)
+        self.assertEqual(server.address_family_for("0.0.0.0"), socket.AF_INET)
+        self.assertEqual(server.address_family_for("fd00::5"), socket.AF_INET6)
+        self.assertEqual(server.address_family_for("::"), socket.AF_INET6)
+        self.assertEqual(server.address_family_for("[::1]"), socket.AF_INET6)
+
+    def test_ipv6_listen_host_binds_and_serves(self):
+        if not socket.has_ipv6:
+            self.skipTest("IPv6 is not available")
+        try:
+            httpd = server.BoundedHTTPServer(("::1", 0), server.Handler)
+        except OSError as error:
+            self.skipTest(f"cannot bind ::1: {error}")
+        setattr(httpd, "proxy", self.proxy)
+        httpd.header_read_timeout = 2
+        thread = threading.Thread(target=httpd.serve_forever)
+        thread.start()
+        try:
+            sock = socket.create_connection(("::1", httpd.server_port), timeout=2)
+            sock.sendall(b"GET /healthz HTTP/1.0\r\n\r\n")
+            data = b""
+            while chunk := sock.recv(1024):
+                data += chunk
+            sock.close()
+            self.assertTrue(data.startswith(b"HTTP/1.0 200"), data)
+        finally:
+            httpd.shutdown()
+            httpd.server_close()
+            thread.join()
+
     def test_read_body_returns_complete_body(self):
         import io
         self.assertEqual(server.read_body(io.BytesIO(b"abcdef"), 6, 1), b"abcdef")

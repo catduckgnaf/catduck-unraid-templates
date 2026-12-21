@@ -4,6 +4,7 @@ import base64
 import fcntl
 import hmac
 import http.client
+import ipaddress
 import json
 import os
 import socket
@@ -219,12 +220,22 @@ def read_body(rfile, length, timeout, sock=None):
     return b"".join(chunks)
 
 
+def address_family_for(host):
+    """AF_INET6 for IPv6 literals (including ::), AF_INET otherwise."""
+    try:
+        version = ipaddress.ip_address(host.strip("[]").split("%", 1)[0]).version
+    except ValueError:
+        return socket.AF_INET
+    return socket.AF_INET6 if version == 6 else socket.AF_INET
+
+
 class BoundedHTTPServer(ThreadingHTTPServer):
     """Threading server that caps concurrent connections; extras are dropped at accept."""
 
     def __init__(self, address, handler, max_connections=MAX_CONNECTIONS):
         self.slots = threading.BoundedSemaphore(max_connections)
-        super().__init__(address, handler)
+        self.address_family = address_family_for(address[0])
+        super().__init__((address[0].strip("[]"), address[1]), handler)
 
     def process_request(self, request, client_address):
         if not self.slots.acquire(blocking=False):
