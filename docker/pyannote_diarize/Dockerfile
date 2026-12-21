@@ -6,8 +6,10 @@ ENV HF_HUB_OFFLINE=1 \
     GPU_ADMISSION_LOCK=/run/gpu-admission.lock \
     PYTHONUNBUFFERED=1
 
-RUN python3 -m pip install --no-cache-dir --disable-pip-version-check 'pyannote.audio==4.0.1' 'soundfile==0.13.1' \
+RUN python3 -c 'from importlib.metadata import version; open("/tmp/torch-constraints.txt", "w").write("".join(f"{package}=={version(package)}\n" for package in ("torch", "torchvision", "torchaudio")))' \
+ && python3 -m pip install --pre --constraint /tmp/torch-constraints.txt --no-cache-dir --disable-pip-version-check 'pyannote.audio==4.0.1' 'soundfile==0.13.1' \
  && python3 -c 'import torch, torchvision, pyannote.audio; print(f"torch={torch.__version__} torchvision={torchvision.__version__} pyannote.audio import ok")' \
+ && rm /tmp/torch-constraints.txt \
  && mkdir -p /opt/diarize /models/community-1 /input
 
 COPY diarize.py /opt/diarize/diarize.py
