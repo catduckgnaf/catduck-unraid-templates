@@ -48,7 +48,7 @@ The DockerMan template runs an authenticated proxy that starts the pinned llama.
 4. Set a strong unique **Bearer token** in the masked field. Keep it in a password manager and do not put it in a shell history, public issue, or unredacted log.
 5. Keep the `WORKER_COMMAND` and `VRAM_COMMAND` values as JSON argv arrays. The worker command uses the validated `/app/llama-server` executable, loopback worker port, 99 GPU layers, 8192 context, and one parallel slot. `VRAM_COMMAND` must query only the selected GPU and return one integer in MiB. Keep the minimum free VRAM at 5500 MiB unless a measured safe change is approved.
 6. Set **Network Type** to host (required for the LAN-only bind) and set **Listen host** to the host's intended LAN interface address. Do not expose or proxy the port outside the trusted LAN. Leave **Privileged** disabled.
-7. Start the container through DockerMan. Confirm its health check passes at `/healthz`. A client sends `POST /v1/chat/completions` with `Authorization: Bearer <token>` and an image in the last user message. The worker should exit 45 seconds after the request ends and release the admission lock.
+7. Start the container through DockerMan. Confirm its health check passes: it probes `/healthz` on the configured Listen host and Listen port, so a custom port or LAN address needs no extra setting and no additional port is opened. A client sends `POST /v1/chat/completions` with `Authorization: Bearer <token>` and an image in the last user message. The worker should exit 45 seconds after the request ends and release the admission lock.
 
 ### Rollback
 
