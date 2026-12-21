@@ -1,0 +1,83 @@
+name: Build pyannote diarization image
+
+on:
+  pull_request:
+    paths:
+      - 'docker/pyannote_diarize/**'
+      - '.github/workflows/pyannote-diarize-image.yml'
+  push:
+    branches: [main]
+    paths:
+      - 'docker/pyannote_diarize/**'
+      - '.github/workflows/pyannote-diarize-image.yml'
+  workflow_dispatch:
+    inputs:
+      publish:
+        description: 'Push the image to GHCR (sha tag only) and print its digest'
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  packages: write
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    env:
+      PUBLISH: ${{ (github.event_name == 'push' || (github.event_name == 'workflow_dispatch' && inputs.publish)) && 'true' || 'false' }}
+    steps:
+      - uses: actions/checkout@v4
+      - uses: docker/setup-buildx-action@v3
+      - uses: docker/login-action@v3
+        if: env.PUBLISH == 'true'
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+      - name: Build (loads locally for the smoke test)
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/pyannote_diarize
+          platforms: linux/amd64
+          load: true
+          tags: pyannote-diarize:ci
+      - name: Smoke test without GPU, network or token
+        run: |
+          docker run --rm --network none pyannote-diarize:ci --help | tee /tmp/help.txt
+          grep -q 'SPEAKER_00' /tmp/help.txt
+          docker run --rm --network none pyannote-diarize:ci --self-check | tee /tmp/versions.json
+          python3 - <<'PY'
+          import json
+          v = json.load(open('/tmp/versions.json'))
+          assert v['pyannote.audio'] == '4.2.0', v
+          assert v['torch'].startswith('2.8.0'), v
+          assert v['av'] == '18.1.1', v
+          PY
+      - name: Validate real audio decoding and the duration cap on CPU
+        run: |
+          mkdir -p /tmp/in
+          cp docker/pyannote_diarize/fixtures/sample.wav /tmp/in/
+          docker run --rm --network none --read-only --tmpfs /tmp -v /tmp/in:/input:ro pyannote-diarize:ci \
+            --input /input/sample.wav --validate-only | tee /tmp/validate.json
+          grep -q '"valid": true' /tmp/validate.json
+          if docker run --rm --network none -v /tmp/in:/input:ro pyannote-diarize:ci \
+            --input /input/sample.wav --validate-only --max-duration-seconds 20; then
+            echo 'a 30 s clip passed a 20 s cap'; exit 1
+          fi
+      - name: Publish sha tag and print the digest
+        id: push
+        if: env.PUBLISH == 'true'
+        uses: docker/build-push-action@v6
+        with:
+          context: docker/pyannote_diarize
+          platforms: linux/amd64
+          push: true
+          tags: ghcr.io/${{ github.repository_owner }}/pyannote-diarize:sha-${{ github.sha }}
+      - name: Report immutable reference
+        if: env.PUBLISH == 'true'
+        run: |
+          ref="ghcr.io/${{ github.repository_owner }}/pyannote-diarize@${{ steps.push.outputs.digest }}"
+          echo "DIARIZE_IMAGE=$ref"
+          echo "### Image" >> "$GITHUB_STEP_SUMMARY"
+          echo "\`DIARIZE_IMAGE=$ref\`" >> "$GITHUB_STEP_SUMMARY"

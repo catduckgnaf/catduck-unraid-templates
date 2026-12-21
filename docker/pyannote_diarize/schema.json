@@ -1,0 +1,67 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "pyannote diarization result",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["schema_version", "model", "input", "limits", "speakers", "segments", "exclusive_segments", "run"],
+  "$defs": {
+    "label": {"type": "string", "pattern": "^SPEAKER_[0-9]{2,}$"},
+    "segment": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["start", "end", "speaker"],
+      "properties": {
+        "start": {"type": "number", "minimum": 0},
+        "end": {"type": "number", "exclusiveMinimum": 0},
+        "speaker": {"$ref": "#/$defs/label"}
+      }
+    }
+  },
+  "properties": {
+    "schema_version": {"const": 1},
+    "model": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["name", "revision", "pyannote_audio"],
+      "properties": {
+        "name": {"type": "string", "minLength": 1},
+        "revision": {"type": "string", "pattern": "^[0-9a-f]{40}$"},
+        "pyannote_audio": {"type": "string", "minLength": 1}
+      }
+    },
+    "input": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["sha256", "size_bytes", "duration_seconds"],
+      "properties": {
+        "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"},
+        "size_bytes": {"type": "integer", "minimum": 1},
+        "duration_seconds": {"type": "number", "exclusiveMinimum": 0, "maximum": 3601}
+      }
+    },
+    "limits": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["max_duration_seconds", "min_free_mib", "vram_cap_mib"],
+      "properties": {
+        "max_duration_seconds": {"type": "integer", "minimum": 1, "maximum": 3600},
+        "min_free_mib": {"type": "integer", "minimum": 0},
+        "vram_cap_mib": {"type": "integer", "minimum": 0}
+      }
+    },
+    "speakers": {"type": "array", "uniqueItems": true, "items": {"$ref": "#/$defs/label"}},
+    "segments": {"type": "array", "items": {"$ref": "#/$defs/segment"}},
+    "exclusive_segments": {"type": "array", "items": {"$ref": "#/$defs/segment"}},
+    "run": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["preflight_free_mib", "post_free_mib", "peak_reserved_mib", "wall_seconds"],
+      "properties": {
+        "preflight_free_mib": {"type": "integer", "minimum": 0},
+        "post_free_mib": {"type": ["integer", "null"], "minimum": 0},
+        "peak_reserved_mib": {"type": ["number", "null"], "minimum": 0},
+        "wall_seconds": {"type": "number", "minimum": 0}
+      }
+    }
+  }
+}
