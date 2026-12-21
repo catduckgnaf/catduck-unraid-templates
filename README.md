@@ -15,7 +15,6 @@ A small, maintained collection of Community Applications templates for useful se
 - [Global Law US MCP](templates/global-law-us-mcp.xml) — self-hosted MCP server for U.S. and Puerto Rico law, built on Lexifina's open global-law corpus; serves only the jurisdictions you choose and updates itself. See the [project README](https://github.com/catduckgnaf/global-law-us-mcp).
 - [Inferzero](templates/inferzero.xml) — local inference server for Intel Arc GPUs. Standard GPU inference uses a compatible Intel driver in the host kernel; the experimental custom kernel is optional and adds PCI peer-to-peer (P2P) support. See [Inferzero setup and kernel safety](#inferzero).
 - [LightOnOCR Proxy](templates/lightonocr-proxy.xml) — authenticated, lazy OCR proxy that starts a GPU worker only for requests and stops it after idle; see [deploy and rollback](#lightonocr-proxy).
-- [Offline pyannote diarization](templates/pyannote-diarize.xml) — on-demand GPU CLI with an offline pinned Community-1 model cache; see [deploy and rollback](#offline-pyannote-diarization).
 - [Mealie](templates/mealie.xml) — self-hosted recipe manager and meal planner.
 - [Pastey](templates/pastey.xml) — self-hosted paste service. This catduck build is based on upstream Cesura/pastey, which has had no release since 2022; the former community image `arcscloud/pastey` was removed from Docker Hub. It drops TensorFlow for a much smaller image, adds a default paste expiry and expiry picker, supports IPv6 whitelist ranges, and defaults to dark mode.
 - [PS5Upload](templates/ps5upload.xml) — community template for the upstream PS5Upload web UI and engine; see [PS5Upload setup and security notes](#ps5upload). This repository template is not an upstream endorsement or an Unraid catalog approval.
@@ -58,60 +57,7 @@ The DockerMan template runs an authenticated proxy that starts the pinned llama.
 3. Remove only the LightOnOCR Proxy container if rollback requires removal. Retain the model files and shared lock file; remove neither.
 4. Remove only the proxy's LAN route/firewall allowance if one was added. Do not alter an existing service endpoint.
 
-## Offline pyannote diarization
-
-The **pyannote diarize** DockerMan entry is a CLI container, not a service: it opens no listener and has no network access at runtime. It loads pyannote.audio Community-1 from a read-only local cache pinned to Hub revision `3533c8cf8e369892e6b79ff1bf80f7b0286a54ee`. The CLI never reads a Hugging Face token. It acquires the existing shared GPU admission lock, checks free memory on the selected GPU before importing/loading the model, and refuses to load below 5500 MiB. On completion it releases the lock, deletes pipeline/output references, synchronizes and empties the CUDA allocator, then exits.
-
-### One-time model cache fetch
-
-Run this on the Unraid host as the operator with the authorized `huggingface.co` Vaultwarden item. The `bw-secret` result goes only to a temporary shell variable exported to this one download process. Do not run this in an image build, CI, the diarization container, or shell tracing mode. The model is gated; the Hugging Face account must already have accepted the model conditions.
-
-```bash
-set +x
-umask 077
-MODEL_CACHE=/path/to/pyannote-community-1
-mkdir -p "$MODEL_CACHE"
-HF_TOKEN="$(bw-secret 'huggingface.co' notes)" || exit 1
-if [ -z "$HF_TOKEN" ]; then echo 'huggingface.co note field was empty' >&2; unset HF_TOKEN; exit 1; fi
-export HF_TOKEN
-trap 'unset HF_TOKEN' EXIT
-uvx --from huggingface_hub==0.34.4 hf download \
-  pyannote/speaker-diarization-community-1 \
-  --revision 3533c8cf8e369892e6b79ff1bf80f7b0286a54ee \
-  --local-dir "$MODEL_CACHE"
-unset HF_TOKEN
-trap - EXIT
-```
-
-Use a read-only, narrowly scoped Hugging Face token stored in that item's notes. Do not paste it into a command, config, image, file, environment of the inference container, log, issue, or chat. Verify the download command exits successfully before deployment; do not run inference until the cache is complete.
-
-### Deploy and run
-
-1. Install **pyannote-diarize** from this repository in Unraid Apps. Mount the completed model cache to `/models/community-1` read-only and mount an audio folder to `/input` read-only. Map the existing host GPU admission lock file to `/run/gpu-admission.lock` read/write. Do not create a second lock file. The container needs permission to lock that shared host file.
-2. Set **NVIDIA GPU UUID** to the same GPU UUID used by the other inference service. Keep NVIDIA driver capabilities at `compute,utility`. No port mapping or reverse proxy is required. The container process has no listener and is configured offline.
-3. In DockerMan, set the Post Arguments to `/input/<audio-filename>` and start the container for one run. Its stdout is compact JSON: `{"turns":[{"start":0.12,"end":1.84,"speaker":"speaker_1"}]}`. Speaker IDs are anonymous and numbered by first appearance. The container exits after the result; do not set it to auto-restart.
-
-Equivalent host-shell invocation (substitute the selected GPU UUID and an absolute audio file path):
-
-```bash
-GPU_ADMISSION_LOCK_FILE=/path/to/gpu-admission.lock
-MODEL_CACHE_DIR=/path/to/pyannote-community-1
-AUDIO_FILE=/path/to/recording.wav
-GPU_UUID='GPU-xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx'
-docker run --rm --network none --runtime=nvidia \
-  -e NVIDIA_VISIBLE_DEVICES="$GPU_UUID" \
-  -e NVIDIA_DRIVER_CAPABILITIES=compute,utility \
-  -v "$GPU_ADMISSION_LOCK_FILE:/run/gpu-admission.lock:rw" \
-  -v "$MODEL_CACHE_DIR:/models/community-1:ro" \
-  -v "$(dirname "$AUDIO_FILE"):/input:ro" \
-  ghcr.io/catduckgnaf/pyannote-diarize:latest "/input/$(basename "$AUDIO_FILE")"
-```
-
-Use the exact published image digest from the package page for a reproducible deployment or rollback, in place of `:latest`. Keep the audio and cache mounted read-only. The 60-second cap is a conservative initial ceiling, not evidence of a completed host performance test. Do not concatenate chunks that were diarized independently: their speaker labels are local to each chunk and are not reconciled. Keep inputs at or below the cap until homelab has completed the bounded GPU test and verified a chunking and speaker-reconciliation plan; only then may a separately reviewed cap change be made.
-
-### Rollback
-
-Stop the one-shot container if it is still running. Remove only the **pyannote-diarize** container and, if desired, pin the DockerMan template to the previously recorded image digest. Do not remove the shared GPU admission lock, model cache, audio files, or alter the other inference service. No network route or listener needs rollback.
+## Inferzero
 
 Inferzero is an Intel GPU inference server. Its Docker image is built from the version-controlled recipe in [`docker/inferzero/`](docker/inferzero/) and published to GHCR by this repository's **Publish Inferzero** workflow. The template follows `ghcr.io/catduckgnaf/inferzero:latest`; the corresponding dated tag identifies the upstream release (for example, `2026.11.27.04`). For repeatable installations, select a dated tag in Unraid rather than `latest`. The upstream release asset is SHA-256 checked during image build. The container includes FFmpeg for Linux image, audio and video decoding and Poppler utilities (`pdfinfo`, `pdftoppm`) for PDF workflows; their presence does not mean every model can interpret images.
 
