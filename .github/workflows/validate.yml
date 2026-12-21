@@ -13,6 +13,7 @@ on:
       - '.github/scripts/check_mealie_mcp_patches.py'
       - '.github/scripts/test_mealie_mcp_patches.py'
       - 'docker/mealie-mcp/**'
+      - 'docker/lightonocr_proxy/**'
       - '.github/scripts/check.py'
       - '.github/scripts/select_inferzero_release.py'
       - '.github/scripts/check_upstream_template.py'
@@ -49,6 +50,8 @@ jobs:
         run: python3 -m unittest discover -s .github/scripts -p 'test_mealie_mcp_needs_build.py'
       - name: Test the Mealie MCP patch registry
         run: python3 -m unittest discover -s .github/scripts -p 'test_mealie_mcp_patches.py'
+      - name: Test lazy LightOnOCR proxy
+        run: python3 -m unittest discover -s docker/lightonocr_proxy -p 'test_*.py'
       - name: Lint the Mealie MCP entrypoint and smoke test
         run: |
           bash -n docker/mealie-mcp/entrypoint.sh
