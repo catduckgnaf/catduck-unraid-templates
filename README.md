@@ -21,6 +21,7 @@ A small, maintained collection of Community Applications templates for useful se
 - [Print Handy](templates/print-handy.xml) — local-first chat-to-print assistant for supported 3D printers; see the [Print Handy setup guide](https://catduckgnaf.github.io/print-handy-docs/).
 - [Subgen](templates/subgen.xml) — Whisper (whisper.cpp) subtitle generator for Plex, Emby, Jellyfin and Bazarr, with a Whisper model dropdown and a choice of NVIDIA, Intel/AMD (Vulkan) or CPU image at install. Upstream project by McCloudS (MIT); this template tracks the one in that repository. See the [project README](https://github.com/McCloudS/subgen).
 - [TeddyCloud](templates/teddycloud.xml) — alternative self-hosted server for Tonieboxes; see the [TeddyCloud guide](https://toniebox-reverse-engineering.github.io/docs/tools/teddycloud/).
+- [Tabby Web](templates/tabby-web.xml) — the Tabby terminal served as a web app, with config sync and OAuth login; requires an external database and OAuth provider.
 - [ToDuck](templates/toduck.xml) — local-first task manager with web and Android clients.
 
 ## PS5Upload
