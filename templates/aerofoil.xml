@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<Container version="2">
+  <Name>aerofoil</Name>
+  <Repository>luketanti/aerofoil:latest</Repository>
+  <Branch>
+    <Tag>latest</Tag>
+    <TagDescription>Stable release (recommended)</TagDescription>
+  </Branch>
+  <Branch>
+    <Tag>dev</Tag>
+    <TagDescription>Development build with unreleased changes. Back up the config folder first; its database may not work with the stable image afterward.</TagDescription>
+  </Branch>
+  <Registry>https://hub.docker.com/r/luketanti/aerofoil</Registry>
+  <Network>host</Network>
+  <Shell>bash</Shell>
+  <Privileged>false</Privileged>
+  <Support>https://forums.unraid.net/topic/138058-support-catduck-templates/</Support>
+  <Project>https://github.com/luketanti/AeroFoil</Project>
+  <Overview>AeroFoil is a self-hosted manager for a personal Nintendo Switch library. It identifies library content, tracks missing updates and DLC, stores save backups, and serves the library to compatible clients on your network. Host networking is used so LAN discovery broadcasts can reach the container; discovery is off until you enable it in Settings, Shop. Open the Web UI immediately after installing and create the admin account, because setup is open until one exists. This community template uses the upstream image and is not endorsed by the upstream project.</Overview>
+  <Category>Tools:Utilities GameServers:</Category>
+  <WebUI>http://[IP]:8465/</WebUI>
+  <TemplateURL>https://raw.githubusercontent.com/catduckgnaf/catduck-unraid-templates/main/templates/aerofoil.xml</TemplateURL>
+  <Icon>https://raw.githubusercontent.com/catduckgnaf/catduck-unraid-templates/main/templates/img/aerofoil.png</Icon>
+  <ExtraParams>--restart unless-stopped</ExtraParams>
+  <Config Name="Library" Target="/games" Default="" Mode="rw" Description="Host folder with your library. Write access is needed to organize files or import updates; choose read-only to only browse and serve it." Type="Path" Display="always" Required="true" Mask="false"/>
+  <Config Name="Config" Target="/app/config" Default="/mnt/user/appdata/aerofoil/config" Mode="rw" Description="Settings, database, uploaded keys file and LAN discovery ID." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/aerofoil/config</Config>
+  <Config Name="Data" Target="/app/data" Default="/mnt/user/appdata/aerofoil/data" Mode="rw" Description="Title metadata, caches and save backups." Type="Path" Display="always" Required="true" Mask="false">/mnt/user/appdata/aerofoil/data</Config>
+  <Config Name="Downloads" Target="/downloads" Default="" Mode="rw" Description="Optional completed downloads folder. AeroFoil has no path remapping, so change the container path to the exact path your download client reports." Type="Path" Display="always" Required="false" Mask="false"/>
+  <Config Name="Conversion staging" Target="/app/conversion-tmp" Default="" Mode="rw" Description="Optional fast scratch folder for file conversion. Also set the conversion staging directory in the app's Library settings." Type="Path" Display="advanced" Required="false" Mask="false"/>
+  <Config Name="Web UI port" Target="AEROFOIL_PORT" Default="8465" Mode="" Description="TCP port on the host. If you change it, edit the WebUI address too. LAN discovery always uses UDP 8465." Type="Variable" Display="advanced" Required="true" Mask="false">8465</Config>
+  <Config Name="PUID" Target="PUID" Default="99" Mode="" Description="User ID the app runs as." Type="Variable" Display="advanced" Required="true" Mask="false">99</Config>
+  <Config Name="PGID" Target="PGID" Default="100" Mode="" Description="Group ID the app runs as." Type="Variable" Display="advanced" Required="true" Mask="false">100</Config>
+</Container>
